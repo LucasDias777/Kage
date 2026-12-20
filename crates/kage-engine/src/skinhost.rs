@@ -986,6 +986,12 @@ impl SkinHost {
         wake
     }
 
+    /// Reaplica a camada de cada skin no próximo `tick`: depois que o Explorer reinicia, a janela
+    /// dos ícones é outra e as skins "No desktop" precisam voltar para logo acima dela.
+    pub fn restack(&self) {
+        FOREGROUND_CHANGED.set(true);
+    }
+
     /// Eventos das janelas, camadas, mouse em cima, esmaecimento e atualização das skins.
     /// `hidden`: monitores cobertos por tela cheia, onde não adianta redesenhar.
     pub fn tick(&mut self, gpu: &Gpu, now: Instant, hidden: &[RECT]) -> Result<()> {
