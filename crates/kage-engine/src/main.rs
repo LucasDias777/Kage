@@ -118,12 +118,16 @@ enum Outcome {
     Quit,
     /// O driver de vídeo foi trocado ou reiniciado: a GPU precisa ser criada de novo.
     GpuLost,
+    /// O Explorer reiniciou e levou a camada atrás dos ícones: as telas são presas de novo.
+    DesktopLost,
 }
 
 /// Espera entre tentativas de criar a GPU de novo enquanto o driver de vídeo termina de instalar.
 const GPU_RETRY: Duration = Duration::from_secs(2);
 /// Pausa depois de um erro das skins, para não tentar de novo sem parar.
 const ERROR_PAUSE: Duration = Duration::from_secs(1);
+/// Quanto esperar o Explorer voltar depois de reiniciar, antes de desistir do wallpaper.
+const WORKERW_WAIT: Duration = Duration::from_secs(60);
 
 fn exit_code(result: windows_core::Result<()>) -> ExitCode {
     match result {
@@ -391,7 +395,7 @@ fn run_from_config() -> windows_core::Result<()> {
             match outcome {
                 Outcome::Quit => break,
                 Outcome::Reload => log("Configuração mudou; refazendo a cena do wallpaper."),
-                Outcome::GpuLost => {}
+                Outcome::GpuLost | Outcome::DesktopLost => {}
             }
         }
         tray::remove();
@@ -463,6 +467,10 @@ fn idle(gpu: &gpu::Gpu, host: &mut skinhost::SkinHost, on_reload: &mut OnReload)
         }
         if watch::take_reload() && on_reload(host) {
             return Outcome::Reload;
+        }
+        if watch::take_explorer_restart() {
+            log("O Explorer reiniciou; recolocando as skins na camada certa.");
+            host.restack();
         }
         let now = Instant::now();
         let failed = match host.tick(gpu, now, &[]) {
@@ -554,7 +562,7 @@ fn play(
         }
     };
 
-    let workerw = desktop::find_workerw()?;
+    let workerw = wait_for_workerw()?;
 
     let mut sources: Vec<Source> = Vec::new();
     let mut source_files: Vec<PathBuf> = Vec::new();
@@ -664,6 +672,20 @@ fn play(
             log("Os monitores mudaram; reorganizando as telas.");
             outcome = Outcome::Reload;
             break;
+        }
+        // Explorer reiniciado (instalador, travamento, Gerenciador de Tarefas): a camada atrás dos
+        // ícones morre junto e as telas presas nela somem, sem erro nenhum ao apresentar quadros.
+        let taskbar_again = watch::take_explorer_restart();
+        if taskbar_again || !desktop::is_alive(workerw) {
+            host.restack();
+            // O aviso da barra nova chega depois da camada nova: se esta cena já está na camada
+            // de agora (foi montada depois do reinício), não há o que refazer.
+            let current = taskbar_again && desktop::is_alive(workerw) && desktop::find_workerw().ok() == Some(workerw);
+            if !current {
+                log("O Explorer reiniciou e levou a camada atrás dos ícones; prendendo o wallpaper de novo.");
+                outcome = Outcome::DesktopLost;
+                break;
+            }
         }
 
         // 1. Decide quem toca, a partir da foto mais recente das janelas.
@@ -824,6 +846,36 @@ fn play(
     gpu.trim();
     desktop::refresh_wallpaper();
     Ok(outcome)
+}
+
+/// A camada atrás dos ícones. Logo depois de o Explorer reiniciar ela ainda não existe: tenta de
+/// novo a cada meio segundo, atendendo as mensagens, por até `WORKERW_WAIT`.
+fn wait_for_workerw() -> windows_core::Result<windows::Win32::Foundation::HWND> {
+    let started = Instant::now();
+    let mut waiting = false;
+    loop {
+        match desktop::find_workerw() {
+            Ok(workerw) => {
+                if waiting {
+                    log("O Explorer voltou; o wallpaper está atrás dos ícones de novo.");
+                }
+                return Ok(workerw);
+            }
+            Err(e) if started.elapsed() >= WORKERW_WAIT => return Err(e),
+            Err(_) if !waiting => {
+                log("Esperando o Explorer voltar para prender o wallpaper atrás dos ícones.");
+                waiting = true;
+            }
+            Err(_) => {}
+        }
+        pump_messages();
+        if !RUNNING.load(Ordering::SeqCst) || watch::quit_requested() {
+            return Err(windows_core::Error::new(E_FAIL, "o motor está encerrando"));
+        }
+        unsafe {
+            MsgWaitForMultipleObjects(None, false, 500, QS_ALLINPUT);
+        }
+    }
 }
 
 fn arrangement_name(arrangement: &Arrangement) -> &'static str {

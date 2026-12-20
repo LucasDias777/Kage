@@ -10,6 +10,15 @@ pub struct Note {
 
 pub const NOTES: &[Note] = &[
     Note {
+        version: "0.1.5",
+        date: "20 de dezembro de 2026",
+        title: "Volta sozinho quando o Explorer reinicia",
+        items: &[
+            "Quando o Explorer do Windows reinicia, o wallpaper não some mais: o Kage percebe e volta para trás dos ícones em poucos segundos, sem fechar e abrir nada. Isso acontece, por exemplo, quando um instalador precisa trocar arquivos que o Explorer está usando, quando o Explorer trava ou quando ele é reiniciado pelo Gerenciador de Tarefas.",
+            "As skins da camada No desktop também voltam para logo acima dos ícones depois do reinício.",
+        ],
+    },
+    Note {
         version: "0.1.4",
         date: "25 de novembro de 2026",
         title: "Volta sozinho depois de trocar o driver de vídeo",

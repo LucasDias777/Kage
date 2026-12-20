@@ -137,7 +137,9 @@ pub fn handle(msg: u32, lparam: LPARAM) -> bool {
     }
     let taskbar = TASKBAR_CREATED.load(Ordering::SeqCst);
     if taskbar != 0 && msg == taskbar {
-        // O Explorer reiniciou: a bandeja nova não tem o ícone.
+        // O Explorer reiniciou: a bandeja nova não tem o ícone, e o wallpaper perdeu a camada
+        // atrás dos ícones (o laço principal prende de novo).
+        crate::watch::note_explorer_restart();
         if SHOWN.swap(false, Ordering::SeqCst) {
             set_visible(true);
         }

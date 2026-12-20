@@ -38,6 +38,18 @@ static LOCKED: AtomicBool = AtomicBool::new(false);
 static DISPLAY_CHANGED: AtomicBool = AtomicBool::new(false);
 static RELOAD: AtomicBool = AtomicBool::new(false);
 static QUIT: AtomicBool = AtomicBool::new(false);
+static EXPLORER_RESTARTED: AtomicBool = AtomicBool::new(false);
+
+/// O Explorer criou a barra de tarefas de novo (reiniciou: instalador, travamento, Gerenciador
+/// de Tarefas). A camada atrás dos ícones antiga morreu junto e o wallpaper precisa voltar a ela.
+pub fn note_explorer_restart() {
+    EXPLORER_RESTARTED.store(true, Ordering::SeqCst);
+}
+
+/// Se o Explorer reiniciou desde a última consulta.
+pub fn take_explorer_restart() -> bool {
+    EXPLORER_RESTARTED.swap(false, Ordering::SeqCst)
+}
 
 /// A janela do Kage salvou a configuração e pediu para recarregar.
 pub fn take_reload() -> bool {

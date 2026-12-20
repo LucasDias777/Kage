@@ -6,7 +6,7 @@
 use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::MapWindowPoints;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GWL_STYLE, GetWindowLongPtrW, SMTO_NORMAL,
+    EnumWindows, FindWindowExW, FindWindowW, GWL_STYLE, GetWindowLongPtrW, IsWindow, SMTO_NORMAL,
     SPI_GETDESKWALLPAPER, SPI_SETDESKWALLPAPER, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageTimeoutW, SetParent, SetWindowLongPtrW,
     SetWindowPos, SystemParametersInfoW, WS_CHILD, WS_POPUP, WS_VISIBLE,
@@ -43,6 +43,12 @@ pub fn find_workerw() -> Result<HWND> {
         }
         Ok(found)
     }
+}
+
+/// Se a camada ainda existe. Ela pertence ao Explorer: quando ele reinicia, morre junto e as
+/// telas presas nela somem da área de trabalho sem nenhum erro na apresentação dos quadros.
+pub fn is_alive(workerw: HWND) -> bool {
+    unsafe { IsWindow(Some(workerw)).as_bool() }
 }
 
 /// Janela de topo com os ícones da área de trabalho (Progman ou o WorkerW com SHELLDLL_DefView).
