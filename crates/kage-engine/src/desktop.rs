@@ -92,7 +92,13 @@ pub fn attach(hwnd: HWND, workerw: HWND, screen_rect: RECT) -> Result<()> {
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         let style = (style & !(WS_POPUP.0 as isize)) | (WS_CHILD.0 | WS_VISIBLE.0) as isize;
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+    }
+    place(hwnd, workerw, screen_rect)
+}
 
+/// Posiciona a janela, já presa no WorkerW, sobre o retângulo do monitor.
+pub fn place(hwnd: HWND, workerw: HWND, screen_rect: RECT) -> Result<()> {
+    unsafe {
         // O WorkerW cobre a tela virtual inteira; o monitor da esquerda tem X negativo.
         let mut corners = [
             POINT { x: screen_rect.left, y: screen_rect.top },

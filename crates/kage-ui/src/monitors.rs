@@ -2,6 +2,7 @@
 
 use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows_core::BOOL;
 
@@ -14,6 +15,10 @@ pub struct Monitor {
     /// Nome no Windows (`\\.\DISPLAY1`); muda quando o driver de vídeo é trocado.
     pub name: String,
     pub rect: RECT,
+    /// O mesmo retângulo sem a barra de tarefas.
+    pub work: RECT,
+    /// Escala do Windows neste monitor (1,5 = 150%).
+    pub scale: f32,
     pub primary: bool,
 }
 
@@ -36,6 +41,14 @@ pub fn id_pairs(monitors: &[Monitor]) -> Vec<(String, String)> {
     monitors.iter().map(|m| (m.name.clone(), m.device.clone())).collect()
 }
 
+fn scale_of(monitor: HMONITOR) -> f32 {
+    let (mut x, mut y) = (0u32, 0u32);
+    match unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) } {
+        Ok(()) if x > 0 => x as f32 / 96.0,
+        _ => 1.0,
+    }
+}
+
 unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
     let list = unsafe { &mut *(data.0 as *mut Vec<Monitor>) };
     let mut info = MONITORINFOEXW::default();
@@ -47,6 +60,8 @@ unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, data:
             device: String::new(),
             name: String::from_utf16_lossy(&info.szDevice[..len]),
             rect: info.monitorInfo.rcMonitor,
+            work: info.monitorInfo.rcWork,
+            scale: scale_of(monitor),
             primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
         });
     }

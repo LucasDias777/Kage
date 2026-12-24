@@ -146,18 +146,15 @@ impl Player {
         unsafe { self.engine.Pause() }
     }
 
-    /// Posição atual em segundos.
-    pub fn position(&self) -> f64 {
-        unsafe { self.engine.GetCurrentTime() }
-    }
-
+    /// Vai para o ponto pedido. Termina depois, em outra thread, e só anda enquanto alguém pede
+    /// quadros: até lá `new_frame` ainda entrega o começo do arquivo.
     pub fn seek(&self, seconds: f64) -> Result<()> {
         unsafe { self.engine.SetCurrentTime(seconds) }
     }
 
-    /// true quando há um quadro novo para mostrar. O retorno S_FALSE (sem quadro novo)
-    /// vira Ok no wrapper do windows-rs, por isso a chamada vai direto pela vtable.
-    pub fn has_new_frame(&self) -> bool {
+    /// Tempo (em segundos) do quadro novo, quando há um para mostrar. O retorno S_FALSE (sem
+    /// quadro novo) vira Ok no wrapper do windows-rs, por isso a chamada vai direto pela vtable.
+    pub fn new_frame(&self) -> Option<f64> {
         let mut pts = 0i64;
         let hr = unsafe {
             (Interface::vtable(&self.engine).OnVideoStreamTick)(
@@ -165,7 +162,7 @@ impl Player {
                 &mut pts,
             )
         };
-        hr == S_OK
+        (hr == S_OK).then_some(pts as f64 / 10_000_000.0)
     }
 
     /// Copia o quadro atual para a textura, recortando `source` (0 a 1) e encaixando em `target`.

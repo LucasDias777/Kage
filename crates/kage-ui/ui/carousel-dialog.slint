@@ -1,0 +1,181 @@
+// Carrossel: os wallpapers da tela trocam sozinhos.
+import { Theme, CarouselItem } from "theme.slint";
+import { Icon, SecondaryButton, DropDown, Segmented, ToggleSwitch, Dialog } from "controls.slint";
+
+component Row inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    height: 56px;
+    border-radius: 4px;
+    background: Theme.dialog-card;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Icon { source: root.icon; }
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 14px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+component Pick inherits Rectangle {
+    in property <CarouselItem> item;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.item.title + (root.item.picked ? ", no carrossel" : ", fora do carrossel");
+    accessible-action-default => { root.clicked(); }
+    height: 104px;
+    Rectangle {
+        y: 0;
+        width: parent.width;
+        height: 80px;
+        border-radius: 4px;
+        clip: true;
+        background: Theme.preview;
+        if root.item.has-thumb: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.item.thumb;
+            image-fit: cover;
+            opacity: root.item.picked ? 1 : 0.5;
+        }
+        Rectangle {
+            border-radius: 4px;
+            border-width: root.item.picked ? 2px : 1px;
+            border-color: root.item.picked || touch.has-hover ? Theme.accent-text : Theme.stroke;
+            background: touch.has-hover ? #ffffff14 : transparent;
+        }
+        Rectangle {
+            x: parent.width - 28px;
+            y: 8px;
+            width: 20px;
+            height: 20px;
+            border-radius: 4px;
+            background: root.item.picked ? Theme.accent : #00000090;
+            border-width: root.item.picked ? 0px : 1px;
+            border-color: #ffffff80;
+            if root.item.picked: Icon {
+                width: 14px;
+                height: 14px;
+                source: @image-url("icons/check.svg");
+                colorize: #ffffff;
+            }
+        }
+    }
+    Text {
+        y: 85px;
+        width: parent.width;
+        text: root.item.title;
+        color: root.item.picked ? Theme.text : Theme.secondary;
+        font-size: 12px;
+        overflow: elide;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component CarouselDialog inherits Rectangle {
+    in-out property <bool> on;
+    in property <[string]> times;
+    in-out property <int> time;
+    in-out property <int> order;
+    // 0 a biblioteca toda, 1 só os escolhidos.
+    in-out property <int> which;
+    in property <[CarouselItem]> items;
+    in property <int> picked;
+    // Altura da janela.
+    in property <length> room;
+    callback set-on(bool);
+    callback set-time(int);
+    callback set-order(int);
+    callback set-which(int);
+    callback toggle(int);
+    callback next();
+    callback close();
+    width: 720px;
+    height: box.preferred-height;
+    box := Dialog {
+        dialog-width: 720px;
+        title: "Carrossel";
+        secondary-icon: @image-url("icons/skip-forward.svg");
+        secondary-text: root.on ? "Trocar agora" : "";
+        secondary => { root.next(); }
+        primary-text: "Concluir";
+        primary => { root.close(); }
+        VerticalLayout {
+            spacing: 2px;
+            Row {
+                icon: @image-url("icons/gallery-horizontal-end.svg");
+                text: "Trocar os wallpapers sozinho";
+                ToggleSwitch {
+                    checked <=> root.on;
+                    toggled(v) => { root.set-on(v); }
+                }
+            }
+            Row {
+                icon: @image-url("icons/timer.svg");
+                text: "Trocar a cada";
+                DropDown {
+                    width: 180px;
+                    model: root.times;
+                    current-index <=> root.time;
+                    selected(i) => { root.set-time(i); }
+                }
+            }
+            Row {
+                icon: @image-url("icons/list-checks.svg");
+                text: "Ordem";
+                Segmented {
+                    width: 260px;
+                    icons: [@image-url("icons/arrow-down-a-z.svg"), @image-url("icons/shuffle.svg")];
+                    options: ["Em sequência", "Aleatória"];
+                    selected <=> root.order;
+                    changed(i) => { root.set-order(i); }
+                }
+            }
+        }
+        Segmented {
+            icons: [@image-url("icons/layout-grid.svg"), @image-url("icons/circle-check.svg")];
+            options: ["Todos da biblioteca (" + root.items.length + ")", "Só os escolhidos (" + root.picked + ")"];
+            selected <=> root.which;
+            changed(i) => { root.set-which(i); }
+        }
+        if root.which == 1: Text {
+            text: root.picked == 0 ? "Clique nos que entram. Sem nenhum escolhido, passam todos." : root.picked == 1 ? "Escolha mais um: com um só, não há para qual trocar." : "Só estes passam na tela.";
+            color: Theme.secondary;
+            font-size: 13px;
+        }
+        // Como na biblioteca, só existem os cards à vista.
+        if root.which == 1: Flickable {
+            property <length> cell: (self.width - 4 * 12px) / 5;
+            property <int> first: Math.max(0, Math.floor(-self.content-y / 116px)) * 5;
+            property <int> slots: (Math.ceil(self.height / 116px) + 1) * 5;
+            property <length> rows: Math.ceil(root.items.length / 5) * 116px - 12px;
+            // Mostra um pedaço da fileira seguinte, para dar a entender que rola; cabe na janela menor.
+            height: Math.min(self.rows, 336px, Math.max(168px, root.room - 440px));
+            content-width: self.width;
+            content-height: self.rows;
+            for slot in self.slots: Pick {
+                property <int> index: slot + Math.ceil(Math.max(0, parent.first - slot) / parent.slots) * parent.slots;
+                visible: self.index < root.items.length;
+                x: Math.mod(self.index, 5) * (parent.cell + 12px);
+                y: Math.floor(self.index / 5) * 116px;
+                width: parent.cell;
+                item: root.items[self.index];
+                clicked => { root.toggle(self.index); }
+            }
+        }
+    }
+}

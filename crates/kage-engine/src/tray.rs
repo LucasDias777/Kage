@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{BOOL, HSTRING, PCWSTR, w};
 
 use crate::skinhost::{append, separator, theme_menus};
-use crate::{log, monitors, watch};
+use crate::{carousel, log, monitors, watch};
 
 /// WM_APP + 48: aviso do ícone (clique, balão).
 pub const MSG_TRAY: u32 = 0x8000 + 48;
@@ -324,7 +324,8 @@ fn show_menu() {
         separator(menu);
         append(menu, enabled(has_wallpaper), ID_CLOSE_ALL, "Fechar todos os wallpapers");
         append(menu, if user_paused() { MF_STRING | MF_CHECKED } else { MF_STRING }, ID_PAUSE, "Pausar wallpapers");
-        append(menu, enabled(!config.library.is_empty()), ID_CHANGE, "Alterar wallpaper");
+        let change = if config.carousel.enabled { "Próximo wallpaper" } else { "Alterar wallpaper" };
+        append(menu, enabled(!config.library.is_empty()), ID_CHANGE, change);
         append(menu, enabled(has_wallpaper), ID_CUSTOMIZE, "Customizar wallpaper");
         separator(menu);
         let (flags, text) = update_item();
@@ -359,14 +360,14 @@ fn run(command: usize) {
                 notify(NIM_MODIFY, |_| {});
             }
         }
+        ID_CHANGE if kage_core::Config::load().carousel.enabled => carousel::advance("Bandeja: próximo do carrossel"),
         ID_CHANGE => {
             let monitors = monitors::enumerate();
             let pairs = monitors::id_pairs(&monitors);
             let devices: Vec<String> = monitors.into_iter().map(|m| m.id).collect();
-            let seed = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
             edit_config("Bandeja: wallpaper sorteado", |c| {
                 c.adopt_monitor_ids(&pairs);
-                c.random_wallpapers(&devices, seed)
+                c.random_wallpapers(&devices, seed())
             });
         }
         ID_CUSTOMIZE => open_ui(UiCommand::Customize),
@@ -391,7 +392,12 @@ fn run(command: usize) {
 }
 
 /// Muda o config.json como a janela faria e recarrega o motor.
-fn edit_config(message: &str, change: impl FnOnce(&mut kage_core::Config) -> bool) {
+/// Semente de sorteio, do relógio.
+pub fn seed() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
+}
+
+pub fn edit_config(message: &str, change: impl FnOnce(&mut kage_core::Config) -> bool) {
     let mut changed = false;
     match kage_core::Config::edit_file(&kage_core::config_path(), |c| changed = change(c)) {
         Ok(()) if changed => {

@@ -18,7 +18,7 @@
 <p>
   <img alt="Windows 10 e 11" src="https://img.shields.io/badge/Windows-10_|_11-0078D4?style=for-the-badge" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-CE422B?style=for-the-badge&logo=rust&logoColor=white" />
-  <img alt="Versão 0.1.5" src="https://img.shields.io/badge/Vers%C3%A3o-0.1.5-00c46a?style=for-the-badge" />
+  <img alt="Versão 0.1.6" src="https://img.shields.io/badge/Vers%C3%A3o-0.1.6-00c46a?style=for-the-badge" />
   <img alt="Feito com Slint" src="https://img.shields.io/badge/Feito_com-Slint-2379F4?style=for-the-badge" />
 </p>
 
@@ -66,16 +66,19 @@
 
 | Recurso | Como funciona |
 |---|---|
-| **Vídeo, imagem e GIF** | MP4, MKV, WebM, MOV, PNG, JPG, WebP, BMP e GIF atrás dos ícones da área de trabalho. Escolha arquivos soltos ou uma pasta inteira |
-| **Vários monitores** | Um wallpaper diferente em cada tela, o mesmo em todas (Duplicar) ou um só atravessando as telas (Span), escolhido num mapa dos monitores |
+| **Vídeo, imagem e GIF** | MP4, MKV, WebM, MOV, PNG, JPG, WebP, BMP e GIF atrás dos ícones da área de trabalho. Arraste para a janela, escolha arquivos ou uma pasta inteira |
+| **Biblioteca que guarda e devolve** | O arquivo adicionado sai da pasta onde estava e vai para a do Kage. **Remover da biblioteca** devolve o arquivo à pasta de origem; **Mover para a Lixeira** manda para a Lixeira do Windows |
+| **Vários monitores** | Um wallpaper diferente em cada tela, o mesmo em todas ou um só atravessando as telas, escolhido num mapa com a proporção e a resolução de cada monitor e a prévia de como vai ficar |
+| **Carrossel** | Os wallpapers trocam sozinhos no tempo que você escolher, de 1 minuto a 1 dia, em sequência ou em ordem aleatória, com vídeo, imagem e GIF. Passa por toda a biblioteca ou só pelos que você marcar. Um some enquanto o outro aparece, e com jogo ou janela cobrindo a tela a troca espera |
 | **Ajuste por wallpaper** | Velocidade, brilho, contraste e saturação, e o encaixe na tela: preencher, ajustar ou esticar |
 | **Pausa inteligente** | Para quando um jogo ou app está em tela cheia, quando outra janela está em foco (se você quiser), na bateria, na economia de bateria e na área de trabalho remota. Regras por app, por tela ou em todas as telas |
 | **Memória devolvida** | Pausado por alguns minutos, o motor solta o decodificador e a memória de vídeo, e volta do ponto onde parou |
-| **Skins na área de trabalho** | Relógio, data, CPU, memória, disco, rede, player de música e mais, cada skin numa janela própria: arrastar, travar, transparência, camadas (sempre visível, normal, no desktop), clicar através, sumir ao passar o mouse e escolha de monitor |
+| **Skins do Rainmeter** | Arraste o pacote `.rmskin`, um `.zip` ou a pasta: o Kage mostra as skins que vêm dentro, avisa as que não funcionam por completo e instala só as que você marcar |
+| **Skins na área de trabalho** | Relógio, data, CPU, memória, disco, rede, player de música e mais, cada skin numa janela própria: arrastar, travar, transparência, camadas (sempre visível, normal, no desktop), clicar através, sumir ao passar o mouse e escolha de monitor. **Visualização da skin**, no menu do card, mostra ela funcionando antes de ligar |
 | **Relógio do Kage** | Skin própria que já vem com o Kage: o dia da semana em letras largas, na fonte Kage Display (desenhada para o Kage), a data e o horário com um enfeite em volta. Numa instalação nova, aparece ligada no centro da tela principal |
 | **Tocando agora** | A skin do player mostra a música que está tocando no Windows (Spotify, navegador, qualquer app com os controles de mídia do sistema), com tocar, pausar, avançar, voltar e barra de tempo clicável |
 | **Janela leve** | Biblioteca, skins e configurações numa janela própria, com barra de título do Kage, tema claro e escuro e fundo personalizado. Fechada, não gasta nada: quem fica rodando é só o motor |
-| **Ícone na bandeja** | Dois cliques abrem a janela. O clique direito traz Abrir o Kage, Fechar todos os wallpapers, Pausar wallpapers (o ícone fica cinza), Alterar wallpaper (sorteia outro da biblioteca), Customizar wallpaper, o estado da atualização, Relatar um problema e Sair. Dá para esconder o ícone em Configurações › Geral |
+| **Ícone na bandeja** | Dois cliques abrem a janela. O clique direito traz Abrir o Kage, Fechar todos os wallpapers, Pausar wallpapers (o ícone fica cinza), Alterar wallpaper (sorteia outro da biblioteca; com o carrossel ligado, passa para o próximo), Customizar wallpaper, o estado da atualização, Relatar um problema e Sair. Dá para esconder o ícone em Configurações › Geral |
 | **Inicia com o Windows** | Uma chave em Configurações › Geral; o motor abre sozinho com o seu usuário, sem permissão de administrador |
 | **Atualização pelo app** | Procura versão nova nas Releases deste repositório, avisa com um balão na bandeja mesmo com a janela fechada, mostra o que muda e troca os arquivos com um clique |
 | **Novidades** | Depois de cada atualização, uma tela conta o que entrou na versão |
@@ -107,14 +110,14 @@
 
 ## Skins
 
-O Kage lê skins no formato `.ini` usado pelo Rainmeter e desenha tudo sozinho, com Direct2D e DirectWrite: não precisa de outro programa instalado. Cada pacote fica numa pasta dentro de `Documentos\Rainmeter\Skins` (ou na pasta configurada no `Rainmeter.ini`, se existir) e aparece na aba **Skins**.
+O Kage lê skins no formato `.ini` usado pelo Rainmeter e desenha tudo sozinho, com Direct2D e DirectWrite: não precisa de outro programa instalado. Para adicionar, arraste o pacote (`.rmskin`, `.zip` ou a pasta) para a janela do Kage, ou use o **+** na aba **Skins**. Cada pacote fica numa pasta dentro de `Documentos\Rainmeter\Skins` (ou na pasta configurada no `Rainmeter.ini`, se existir). Se um arquivo de lá for diferente do que está chegando, o antigo vai para `@Backup` antes.
 
 | Já funciona | Ainda não |
 |---|---|
 | Variáveis, `@include`, fórmulas, `MeterStyle`, variáveis de seção (`[Medida]`, `[Medida:%]`) | Scripts Lua (`Measure=Script`) |
 | Medidas de tempo, cálculo, CPU, memória, disco e rede, com `Substitute` e `RegExpSubstitute` | `Measure=String`, `WebParser` e `InputText` |
 | Medidores de texto, imagem, forma e barra, e a imagem de fundo da skin | Plugins em DLL de terceiros |
-| Plugins de "tocando agora" (`NowPlaying` e `WebNowPlaying`), lidos dos controles de mídia do Windows | Instalar pacotes `.rmskin` (extraia a pasta manualmente) |
+| Plugins de "tocando agora" (`NowPlaying` e `WebNowPlaying`), lidos dos controles de mídia do Windows | Os plugins, layouts e programas que vêm dentro de um pacote `.rmskin`: só as skins são instaladas |
 | Cliques, duplo clique, rodinha e as ações `SetVariable`, `SetOption`, `Show/Hide/ToggleMeter`, `CommandMeasure`, `Toggle/Activate/DeactivateConfig`, `Refresh` e abrir programas | |
 
 Para proteger o desempenho, ficam ligadas **até 3 skins ao mesmo tempo**, somando todas as telas. Os arquivos das skins nunca são reescritos pelo Kage: posição, transparência e as outras opções ficam na configuração do próprio Kage.
@@ -203,7 +206,7 @@ O Kage roda no **Windows 10 ou 11**, só para o seu usuário, sem permissão de 
 3. Clique em **+** para adicionar vídeos, imagens ou GIFs e clique num wallpaper para escolher a tela. O ícone do Kage aparece na bandeja do sistema (pode estar entre os ícones ocultos, na setinha ao lado do relógio).
 4. Em **Configurações** › **Geral**, ligue **Iniciar com o Windows** para o wallpaper voltar sozinho depois de reiniciar.
 
-Os dois arquivos, `kage.exe` (a janela) e `kage-engine.exe` (o motor), ficam sempre na mesma pasta. As configurações, miniaturas e o log ficam em `%APPDATA%\Kage`.
+Os dois arquivos, `kage.exe` (a janela) e `kage-engine.exe` (o motor), ficam sempre na mesma pasta. As configurações, miniaturas e o log ficam em `%APPDATA%\Kage`, e os wallpapers da biblioteca, em `%APPDATA%\Kage\Biblioteca`.
 
 ## Atualização
 
@@ -221,9 +224,7 @@ Baixar o `Kage.zip` de novo e extrair por cima (com o Kage fechado) também atua
 
 1. Em **Configurações** › **Geral**, desligue **Iniciar com o Windows**.
 2. Clique com o botão direito no ícone do Kage na bandeja e em **Sair** (ou, em **Configurações** › **Sistema**, clique em **Parar**).
-3. Apague a pasta onde você extraiu o Kage e, se quiser apagar também a biblioteca e as configurações, a pasta `%APPDATA%\Kage`.
-
-Os seus vídeos e imagens não são apagados: o Kage só guarda o caminho deles.
+3. Apague a pasta onde você extraiu o Kage e, se quiser apagar também a biblioteca e as configurações, a pasta `%APPDATA%\Kage`. Os seus vídeos e imagens moram nela: antes de apagar, use **Remover da biblioteca** nos que quiser guardar, e eles voltam para a pasta de origem.
 
 ## Compilar a partir do código
 

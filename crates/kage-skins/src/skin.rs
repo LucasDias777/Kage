@@ -359,6 +359,12 @@ impl Skin {
         }
     }
 
+    /// Quantas medidas o Kage não sabe ler, e o total delas.
+    pub fn unsupported_measures(&self) -> (usize, usize) {
+        let missing = self.measures.iter().filter(|m| matches!(m.kind, MeasureKind::Unsupported)).count();
+        (missing, self.measures.len())
+    }
+
     /// A medida é do plugin "tocando agora" (para o motor mandar os comandos ao player).
     pub fn is_now_playing(&self, measure: &str) -> bool {
         self.measure(measure).is_some_and(|m| matches!(m.kind, MeasureKind::NowPlaying(_)))

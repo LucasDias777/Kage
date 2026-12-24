@@ -10,6 +10,23 @@ pub struct Note {
 
 pub const NOTES: &[Note] = &[
     Note {
+        version: "0.1.6",
+        date: "24 de dezembro de 2026",
+        title: "Carrossel, arrastar para adicionar e telas novas",
+        items: &[
+            "Carrossel: os wallpapers trocam sozinhos no tempo que você escolher, de 1 minuto a 1 dia, em sequência ou em ordem aleatória. Passa por toda a biblioteca ou só pelos que você marcar, com vídeo, imagem e GIF. Com um jogo ou uma janela cobrindo a tela, a troca espera. Fica no botão Carrossel, na biblioteca.",
+            "Trocar de wallpaper não pisca mais: um some enquanto o outro aparece, sem mostrar o papel de parede do Windows no meio.",
+            "Arraste vídeos, imagens, GIFs ou uma pasta para a janela do Kage e eles entram na biblioteca. Dá para acompanhar cada arquivo, acertar o nome e já usar na tela.",
+            "Skins do Rainmeter também entram arrastando: o pacote .rmskin, um .zip ou a pasta. O Kage mostra as skins que vêm dentro, avisa as que não funcionam por completo e instala só as que você marcar.",
+            "Escolher o monitor ficou mais claro: cada tela mostra a resolução e como o wallpaper vai ficar antes de você confirmar. A tela Monitores mostra o que está em cada um e deixa trocar, customizar ou tirar.",
+            "O arquivo adicionado agora fica guardado na pasta do Kage. Remover da biblioteca devolve à pasta de origem, e Mover para a Lixeira manda para a Lixeira do Windows. O que já estava na biblioteca continua onde está.",
+            "Pesquisa também nas skins e em cada aba de Configurações, sem ligar para acentos. A visualização da skin, no menu do card, mostra ela funcionando antes de ligar.",
+            "A janela lembra o tamanho e a posição. Em Configurações › Geral dá para abrir sempre no meio da tela ou voltar ao tamanho padrão.",
+            "Uma biblioteca com mil wallpapers abre na hora e gasta a mesma memória de uma pequena.",
+            "Ao voltar de uma pausa, a imagem não pula mais: o vídeo continua do ponto certo, no encaixe certo.",
+        ],
+    },
+    Note {
         version: "0.1.5",
         date: "20 de dezembro de 2026",
         title: "Volta sozinho quando o Explorer reinicia",

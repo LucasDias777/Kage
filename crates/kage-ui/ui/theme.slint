@@ -19,6 +19,7 @@ export struct MonitorItem {
     w: float,
     h: float,
     primary: bool,
+    wallpaper-id: string,
     wallpaper-title: string,
     thumb: image,
     has-thumb: bool,
@@ -38,6 +39,38 @@ export struct SkinCard {
     favorite: bool,
 }
 
+// Um arquivo no modal "Adicionar".
+export struct AddItem {
+    file: string,
+    // "Vídeo · 24 MB", ou por que ficou na pasta de origem.
+    note: string,
+    // 0 vídeo, 1 imagem, 2 GIF.
+    kind: int,
+    // 0 na fila, 1 copiando, 2 pronto.
+    state: int,
+    progress: float,
+    name: string,
+    thumb: image,
+    has-thumb: bool,
+}
+
+// Uma skin do pacote que está sendo conferido, ou que acabou de entrar.
+export struct PackSkin {
+    name: string,
+    preview: image,
+    has-preview: bool,
+    picked: bool,
+    // O que não funciona nela; vazio quando está tudo certo.
+    warning: string,
+}
+
+export struct CarouselItem {
+    title: string,
+    thumb: image,
+    has-thumb: bool,
+    picked: bool,
+}
+
 export struct NavCount {
     label: string,
     count: int,
@@ -49,6 +82,18 @@ export struct BackdropItem {
     thumb: image,
     has-thumb: bool,
     removable: bool,
+}
+
+// Onde a janela do Kage está, em frações do monitor dela (a posição em `monitors` é `monitor`), e
+// onde ficaria no meio dele.
+export struct WindowSpot {
+    monitor: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    center-x: float,
+    center-y: float,
 }
 
 // Notas de uma versão, na tela Novidades.
@@ -64,9 +109,25 @@ export struct AppRuleItem {
     action: int,
 }
 
+// Último aperto do mouse, avisado pelo main.rs: um campo de texto solta o teclado quando ele cai fora.
+export global Pointer {
+    in property <int> presses;
+    in property <length> x;
+    in property <length> y;
+}
+
+// Busca nas configurações: os cartões se escondem sozinhos quando o texto não é deles.
+export global Search {
+    in-out property <string> settings;
+    // (texto, busca), sem ligar para acento nem maiúscula. Feita no main.rs.
+    pure callback matches(string, string) -> bool;
+}
+
 export global Theme {
     in-out property <bool> dark: true;
     in-out property <bool> glass: false;
+    // Tempo da barrinha da opção selecionada até a próxima.
+    out property <duration> slide: 220ms;
     out property <color> solid: dark ? #0e1317 : #f3f3f3;
     out property <color> base: glass ? transparent : solid;
     out property <color> veil: dark ? #0e1317c8 : #f3f3f3cc;

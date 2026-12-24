@@ -1,0 +1,399 @@
+// "Adicionar": wallpapers e skins no mesmo modal, com a área de soltar arquivos.
+import { Theme, AddItem, PackSkin } from "theme.slint";
+import { Icon, PrimaryButton, SecondaryButton, TextBox, DashedBox, Dialog } from "controls.slint";
+
+// Área de soltar: o convite, os dois botões e o que serve.
+component DropZone inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> over-title;
+    in property <string> formats;
+    in property <string> main-text;
+    in property <image> main-icon;
+    in property <string> other-text;
+    in property <bool> over;
+    in property <bool> busy;
+    callback main();
+    callback other();
+    height: 268px;
+    border-radius: 4px;
+    background: root.over ? Theme.accent-soft : Theme.dialog-card;
+    DashedBox { tint: root.over ? Theme.accent-text : Theme.muted; }
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 160px;
+                height: 70px;
+                for side in 2: Rectangle {
+                    x: side == 0 ? 0px : parent.width - self.width;
+                    y: 13px;
+                    width: 78px;
+                    height: 44px;
+                    border-radius: 6px;
+                    background: Theme.card;
+                    border-width: 1px;
+                    border-color: Theme.stroke;
+                    opacity: 0.7;
+                }
+                Rectangle {
+                    width: 110px;
+                    height: 64px;
+                    border-radius: 8px;
+                    background: root.over ? Theme.accent : Theme.selected;
+                    border-width: 1px;
+                    border-color: root.over ? Theme.accent-text : Theme.stroke;
+                    Icon {
+                        width: 26px;
+                        height: 26px;
+                        source: root.icon;
+                        colorize: root.over ? #ffffff : Theme.accent-text;
+                    }
+                }
+            }
+        }
+        Rectangle { height: 14px; }
+        Text {
+            text: root.over ? root.over-title : root.title;
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        Rectangle { height: 16px; }
+        // Os botões somem enquanto há arquivo por cima, sem mudar a altura.
+        Rectangle {
+            height: 32px;
+            if !root.over && !root.busy: HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                PrimaryButton {
+                    icon: root.main-icon;
+                    text: root.main-text;
+                    clicked => { root.main(); }
+                }
+                SecondaryButton {
+                    icon: @image-url("icons/folder-open.svg");
+                    text: root.other-text;
+                    clicked => { root.other(); }
+                }
+            }
+        }
+        Rectangle { height: 16px; }
+        Text {
+            text: root.formats;
+            color: root.over ? Theme.secondary : Theme.muted;
+            font-size: 12px;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// Um arquivo entrando na biblioteca: andamento e, no fim, o nome e o "Usar".
+component AddRow inherits Rectangle {
+    in property <AddItem> item;
+    in property <bool> done;
+    callback rename(string);
+    callback use();
+    callback refocus();
+    border-radius: 4px;
+    background: Theme.dialog-card;
+    height: 78px;
+    HorizontalLayout {
+        padding: 10px;
+        padding-right: 16px;
+        spacing: 14px;
+        Rectangle {
+            width: 104px;
+            border-radius: 4px;
+            clip: true;
+            background: Theme.preview;
+            if root.item.has-thumb: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.item.thumb;
+                image-fit: cover;
+            }
+            if !root.item.has-thumb: Icon {
+                width: 20px;
+                height: 20px;
+                source: root.item.kind == 0 ? @image-url("icons/video.svg") : root.item.kind == 1 ? @image-url("icons/image.svg") : @image-url("icons/image-play.svg");
+                colorize: #8b939b;
+            }
+        }
+        if !root.done: VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 4px;
+            Text {
+                text: root.item.file;
+                color: Theme.text;
+                font-size: 14px;
+                overflow: elide;
+            }
+            if root.item.state != 1: Text {
+                text: root.item.note;
+                color: Theme.secondary;
+                font-size: 12px;
+                overflow: elide;
+            }
+            if root.item.state == 1: Rectangle {
+                height: 16px;
+                Rectangle {
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.control-stroke;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * root.item.progress;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.accent-text;
+                    }
+                }
+            }
+        }
+        if !root.done && root.item.state == 2: VerticalLayout {
+            alignment: center;
+            Icon {
+                width: 18px;
+                height: 18px;
+                source: @image-url("icons/circle-check.svg");
+                colorize: #3fb950;
+            }
+        }
+        if !root.done && root.item.state != 2: Text {
+            text: root.item.state == 1 ? Math.round(root.item.progress * 100) + "%" : "Na fila";
+            color: Theme.secondary;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        if root.done: VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            TextBox {
+                text: root.item.name;
+                placeholder: "Nome";
+                edited(text) => { root.rename(text); }
+                accepted => { root.refocus(); }
+                left => { root.refocus(); }
+            }
+        }
+        if root.done: VerticalLayout {
+            alignment: center;
+            SecondaryButton {
+                icon: @image-url("icons/monitor-check.svg");
+                text: "Usar";
+                clicked => { root.use(); }
+            }
+        }
+    }
+}
+
+// Uma skin do pacote, com a marca de escolhida.
+component SkinPick inherits Rectangle {
+    in property <PackSkin> item;
+    in property <bool> pickable;
+    callback clicked();
+    property <bool> checked: root.pickable && root.item.picked;
+    accessible-role: button;
+    accessible-label: root.item.name + (!root.pickable ? "" : root.item.picked ? ", escolhida" : ", fora");
+    accessible-action-default => { root.clicked(); }
+    height: 130px;
+    Rectangle {
+        y: 0;
+        width: parent.width;
+        height: 92px;
+        border-radius: 4px;
+        clip: true;
+        background: Theme.preview;
+        if root.item.has-preview: Image {
+            x: 8px;
+            y: 10px;
+            width: parent.width - 16px;
+            height: parent.height - 20px;
+            source: root.item.preview;
+            image-fit: contain;
+            opacity: root.pickable && !root.checked ? 0.4 : 1;
+        }
+        if !root.item.has-preview: Text {
+            text: "Desenhando…";
+            color: #8b939b;
+            font-size: 12px;
+        }
+        Rectangle {
+            border-radius: 4px;
+            border-width: root.checked ? 2px : 1px;
+            border-color: root.checked || touch.has-hover ? Theme.accent-text : Theme.stroke;
+            background: touch.has-hover ? #ffffff10 : transparent;
+        }
+        if root.pickable: Rectangle {
+            x: parent.width - 28px;
+            y: 8px;
+            width: 20px;
+            height: 20px;
+            border-radius: 4px;
+            background: root.checked ? Theme.accent : #00000090;
+            border-width: root.checked ? 0px : 1px;
+            border-color: #ffffff80;
+            if root.checked: Icon {
+                width: 14px;
+                height: 14px;
+                source: @image-url("icons/check.svg");
+                colorize: #ffffff;
+            }
+        }
+    }
+    Text {
+        y: 98px;
+        width: parent.width;
+        text: root.item.name;
+        color: Theme.text;
+        font-size: 13px;
+        font-weight: 600;
+        overflow: elide;
+    }
+    if root.item.warning != "": HorizontalLayout {
+        y: 116px;
+        height: 14px;
+        spacing: 4px;
+        alignment: start;
+        Icon {
+            width: 11px;
+            height: 13px;
+            source: @image-url("icons/triangle-alert.svg");
+            colorize: Theme.dark ? #e0a13a : #9a6200;
+        }
+        Text {
+            text: root.item.warning;
+            color: Theme.dark ? #e0a13a : #9a6200;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// step: 0 escolher, 1 arquivo por cima, 2 wallpapers chegando ou pacote sendo conferido, 3 pronto.
+export component AddDialog inherits Rectangle {
+    in-out property <int> kind;
+    in property <int> step;
+    in property <bool> busy;
+    in property <[AddItem]> items;
+    in property <string> pack-name;
+    in property <string> pack-note;
+    in property <[PackSkin]> pack;
+    in property <int> picked;
+    callback pick-files();
+    callback pick-folder();
+    callback pick-pack();
+    callback pick-pack-folder();
+    callback rename(int, string);
+    callback use-wallpaper(int);
+    callback toggle(int);
+    callback install();
+    callback use-skin(int);
+    callback again();
+    callback close();
+    callback refocus();
+    property <bool> choosing: root.step <= 1;
+    width: 640px;
+    height: box.preferred-height;
+    box := Dialog {
+        dialog-width: 640px;
+        title: root.choosing ? "Adicionar" : root.kind == 0 ? (root.items.length == 1 ? (root.step == 2 ? "Adicionando 1 wallpaper" : "1 wallpaper adicionado") : root.step == 2 ? "Adicionando " + root.items.length + " wallpapers" : root.items.length + " wallpapers adicionados") : root.step == 2 ? root.pack-name : root.pack.length == 1 ? "1 skin adicionada" : root.pack.length + " skins adicionadas";
+        note: root.kind == 1 && root.step == 2 ? root.pack-note : "";
+        tabs: root.choosing ? ["Wallpapers", "Skins"] : [];
+        tab-icons: [@image-url("icons/layout-grid.svg"), @image-url("icons/gauge.svg")];
+        tab <=> root.kind;
+        secondary-icon: root.step == 3 ? @image-url("icons/plus.svg") : root.step == 2 && root.kind == 1 ? @image-url("icons/arrow-left.svg") : @image-url("icons/x.svg");
+        secondary-text: root.choosing ? "Cancelar" : root.step == 3 ? "Adicionar mais" : root.kind == 0 ? "Fechar" : "Voltar";
+        secondary => {
+            if root.choosing || (root.step == 2 && root.kind == 0) {
+                root.close();
+            } else {
+                root.again();
+            }
+        }
+        primary-icon: root.step == 3 ? @image-url("icons/check.svg") : @image-url("icons/plus.svg");
+        primary-text: root.step == 3 ? "Concluir" : root.step == 2 && root.kind == 1 ? (root.picked == 1 ? "Adicionar 1 skin" : "Adicionar " + root.picked + " skins") : "";
+        primary-enabled: root.step == 3 || root.picked > 0;
+        primary => {
+            if root.step == 3 {
+                root.close();
+            } else {
+                root.install();
+            }
+        }
+
+        if root.choosing && root.kind == 0: DropZone {
+            icon: @image-url("icons/upload.svg");
+            title: "Arraste os arquivos para cá";
+            over-title: "Solte para adicionar";
+            formats: "MP4, MKV, WebM, MOV, AVI, WMV, JPG, PNG, WebP, BMP, TIFF e GIF";
+            main-icon: @image-url("icons/files.svg");
+            main-text: "Escolher arquivos";
+            other-text: "Escolher pasta";
+            over: root.step == 1;
+            main => { root.pick-files(); }
+            other => { root.pick-folder(); }
+        }
+        if root.choosing && root.kind == 1: DropZone {
+            icon: @image-url("icons/package.svg");
+            title: root.busy ? "Abrindo o pacote…" : "Arraste o pacote da skin para cá";
+            over-title: "Solte para ver as skins";
+            formats: "Skins do Rainmeter: pacote .rmskin, .zip ou a pasta já extraída";
+            main-icon: @image-url("icons/package.svg");
+            main-text: "Escolher pacote";
+            other-text: "Escolher pasta";
+            over: root.step == 1;
+            busy: root.busy;
+            main => { root.pick-pack(); }
+            other => { root.pick-pack-folder(); }
+        }
+
+        if !root.choosing && root.kind == 0: Flickable {
+            height: Math.min(root.items.length * 84px - 6px, 372px);
+            content-width: self.width;
+            content-height: root.items.length * 84px - 6px;
+            for item[i] in root.items: AddRow {
+                y: i * 84px;
+                width: parent.width;
+                item: item;
+                done: root.step == 3;
+                rename(text) => { root.rename(i, text); }
+                use => { root.use-wallpaper(i); }
+                refocus => { root.refocus(); }
+            }
+        }
+
+        // Skins do pacote: conferir antes, escolher as telas depois
+        if !root.choosing && root.kind == 1: Text {
+            text: root.step == 2 ? "Escolha quais entram no Kage." : "Clique numa skin para escolher as telas.";
+            color: Theme.secondary;
+            font-size: 14px;
+        }
+        if !root.choosing && root.kind == 1: Flickable {
+            property <length> cell: (self.width - 36px) / 4;
+            property <length> rows: Math.ceil(root.pack.length / 4) * 142px - 12px;
+            height: Math.min(self.rows, 344px);
+            content-width: self.width;
+            content-height: self.rows;
+            for item[i] in root.pack: SkinPick {
+                x: Math.mod(i, 4) * (parent.cell + 12px);
+                y: Math.floor(i / 4) * 142px;
+                width: parent.cell;
+                item: item;
+                pickable: root.step == 2;
+                clicked => {
+                    if root.step == 2 {
+                        root.toggle(i);
+                    } else {
+                        root.use-skin(i);
+                    }
+                }
+            }
+        }
+    }
+}

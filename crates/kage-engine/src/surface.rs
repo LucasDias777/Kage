@@ -2,8 +2,9 @@
 
 use std::mem::ManuallyDrop;
 use std::sync::Once;
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_COMPOSITE_MODE_SOURCE_OVER, D2D1_PIXEL_FORMAT,
 };
@@ -29,7 +30,7 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::Win32::Media::MediaFoundation::MFVideoNormalizedRect;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassExW, WNDCLASSEXW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, RegisterClassExW, WNDCLASSEXW,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows_core::{BOOL, Interface, Result, w};
@@ -37,31 +38,69 @@ use windows_numerics::Matrix3x2;
 
 use crate::desktop;
 use crate::gpu::Gpu;
-use crate::layout::Placement;
+use crate::layout::{self, Frame, Placement};
 use crate::monitors::Monitor;
 use crate::video::Player;
 
 const CLASS_NAME: windows_core::PCWSTR = w!("KageWallpaperSurface");
 const BLACK: D2D1_COLOR_F = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
 
-pub struct Surface {
+/// Duração da passagem de um wallpaper para o outro.
+const FADE: Duration = Duration::from_millis(700);
+
+/// Imagem de uma tela, do tamanho do monitor.
+pub struct Snapshot {
+    pub texture: ID3D11Texture2D,
+    bitmap: ID2D1Bitmap1,
+}
+
+/// O wallpaper anterior sumindo por cima do novo.
+struct Fade {
+    from: Snapshot,
+    started: Instant,
+}
+
+/// Quanto do wallpaper anterior ainda aparece (1 a 0), com começo e fim macios. `None` ao acabar.
+fn fade_left(elapsed: Duration) -> Option<f32> {
+    let t = elapsed.as_secs_f32() / FADE.as_secs_f32();
+    (t < 1.0).then_some(1.0 - t * t * (3.0 - 2.0 * t))
+}
+
+/// A janela atrás dos ícones, com a swapchain dela.
+pub struct Screen {
     hwnd: HWND,
     swapchain: IDXGISwapChain1,
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+pub struct Surface {
+    /// `None` enquanto a cena anterior ainda usa a janela deste monitor (veja [`Surface::waiting`]).
+    screen: Option<Screen>,
     pub monitor: Monitor,
     /// Índice da fonte (mídia) que esta tela mostra.
     pub source: usize,
     /// `None` quando a mídia não chega neste monitor (Span em modo ajustar, por exemplo).
-    pub placement: Option<Placement>,
-    /// Textura do quadro de vídeo, usada só quando há ajuste de cor.
+    placement: Option<Placement>,
+    /// Quadro intermediário do vídeo neste encaixe.
+    frame: Option<Frame>,
+    /// Textura desse quadro, criada só quando ele é usado.
     base: Option<(ID3D11Texture2D, ID2D1Bitmap1)>,
     /// Brilho, contraste e saturação do "Customizar". Sem ajuste, o vídeo vai direto para a tela.
     effect: Option<ID2D1Effect>,
+    fade: Option<Fade>,
 }
 
 /// O que vai para a tela.
 enum Content<'a> {
-    /// Quadro de vídeo já encaixado no monitor.
-    Base(&'a ID2D1Bitmap1),
+    /// Quadro intermediário do vídeo.
+    Video(&'a ID2D1Bitmap1, Frame),
     Media(Option<(&'a ID2D1Bitmap1, (u32, u32))>),
 }
 
@@ -109,7 +148,6 @@ impl Surface {
                 None,
             )?;
             desktop::attach(hwnd, workerw, monitor.rect)?;
-
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -125,8 +163,56 @@ impl Surface {
             let swapchain = gpu.factory.CreateSwapChainForHwnd(&gpu.device, hwnd, &desc, None, None)?;
             gpu.factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
 
-            Ok(Self { hwnd, swapchain, monitor: monitor.clone(), source, placement: None, base: None, effect: None })
+            Ok(Self { screen: Some(Screen { hwnd, swapchain }), ..Self::waiting(monitor, source) })
         }
+    }
+
+    /// Tela que vai assumir a janela da cena anterior quando tiver a primeira imagem. Trocar de
+    /// janela deixava o papel de parede do Windows aparecer por alguns quadros.
+    pub fn waiting(monitor: &Monitor, source: usize) -> Self {
+        Self {
+            screen: None,
+            monitor: monitor.clone(),
+            source,
+            placement: None,
+            frame: None,
+            base: None,
+            effect: None,
+            fade: None,
+        }
+    }
+
+    /// Se a janela ainda existe: ela morre junto com o Explorer.
+    pub fn is_alive(&self) -> bool {
+        self.screen.as_ref().is_some_and(|s| desktop::is_alive(s.hwnd))
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.screen.is_none()
+    }
+
+    pub fn adopt(&mut self, screen: Screen) {
+        self.screen = Some(screen);
+    }
+
+    /// Entrega a janela para a cena nova.
+    pub fn give_up(&mut self) -> Option<Screen> {
+        self.screen.take()
+    }
+
+    /// Textura vazia do tamanho do monitor.
+    pub fn blank(&self, gpu: &Gpu) -> Result<Snapshot> {
+        let (texture, bitmap) = self.create_base(gpu, (self.monitor.width(), self.monitor.height()))?;
+        Ok(Snapshot { texture, bitmap })
+    }
+
+    /// Começa a passagem: a imagem anterior vai sumindo por cima da nova.
+    pub fn fade_from(&mut self, from: Snapshot) {
+        self.fade = Some(Fade { from, started: Instant::now() });
+    }
+
+    pub fn is_fading(&self) -> bool {
+        self.fade.is_some()
     }
 
     /// Liga ou desliga o ajuste de cor desta tela.
@@ -149,11 +235,18 @@ impl Surface {
         Ok(())
     }
 
-    fn create_base(&self, gpu: &Gpu) -> Result<(ID3D11Texture2D, ID2D1Bitmap1)> {
+    /// Onde a mídia deste tamanho aparece nesta tela.
+    pub fn set_placement(&mut self, placement: Option<Placement>, media: (u32, u32)) {
+        self.placement = placement;
+        self.frame = placement.as_ref().map(|p| layout::frame(p, media));
+        self.base = None;
+    }
+
+    fn create_base(&self, gpu: &Gpu, size: (u32, u32)) -> Result<(ID3D11Texture2D, ID2D1Bitmap1)> {
         unsafe {
             let desc = D3D11_TEXTURE2D_DESC {
-                Width: self.monitor.width(),
-                Height: self.monitor.height(),
+                Width: size.0,
+                Height: size.1,
                 MipLevels: 1,
                 ArraySize: 1,
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -182,34 +275,71 @@ impl Surface {
     }
 
     /// Quadro de vídeo. Sem ajuste de cor, o Media Engine converte e redimensiona direto na
-    /// tela, pela GPU; com ajuste, o quadro passa por uma textura e pelo efeito.
+    /// tela, pela GPU; com ajuste, ou quando a proporção não bate, o quadro passa antes por uma
+    /// textura e pelo Direct2D.
     pub fn draw_video(&mut self, gpu: &Gpu, player: &Player) -> Result<()> {
-        let Some(p) = self.placement else { return self.draw_bitmap(gpu, None, (0, 0)) };
+        let Some(back_buffer) = self.back_buffer()? else { return Ok(()) };
+        self.compose_video(gpu, player, &back_buffer)?;
+        self.finish(gpu, &back_buffer)
+    }
+
+    /// Monta o quadro de vídeo em `screen`, uma textura do tamanho do monitor.
+    pub fn compose_video(&mut self, gpu: &Gpu, player: &Player, screen: &ID3D11Texture2D) -> Result<()> {
+        let (Some(p), Some(frame)) = (self.placement, self.frame) else {
+            return self.compose(gpu, Content::Media(None), &screen.cast()?);
+        };
         let source = MFVideoNormalizedRect {
             left: p.source.left,
             top: p.source.top,
             right: p.source.right,
             bottom: p.source.bottom,
         };
-        if self.effect.is_some() {
+        if self.effect.is_some() || !frame.direct {
             if self.base.is_none() {
-                self.base = Some(self.create_base(gpu)?);
+                self.base = Some(self.create_base(gpu, frame.size)?);
             }
             let (texture, base) = self.base.clone().expect("textura criada acima");
+            let whole = RECT { left: 0, top: 0, right: frame.size.0 as i32, bottom: frame.size.1 as i32 };
             // Sem quadro pronto ainda (vídeo acabou de abrir): fica o anterior.
-            let _ = player.transfer(&texture, &source, &p.target);
-            return self.paint(gpu, Content::Base(&base));
+            let _ = player.transfer(&texture, &source, &whole);
+            return self.compose(gpu, Content::Video(&base, frame), &screen.cast()?);
         }
-        unsafe {
-            let back_buffer: ID3D11Texture2D = self.swapchain.GetBuffer(0)?;
-            player.transfer(&back_buffer, &source, &p.target)?;
+        if p.target != (RECT { left: 0, top: 0, right: self.monitor.width() as i32, bottom: self.monitor.height() as i32 }) {
+            // Fora do destino o Media Engine não mexe, e a textura pode trazer resto de outra imagem.
+            clear(gpu, screen)?;
         }
-        self.present()
+        player.transfer(screen, &source, &p.target)
     }
 
     /// Imagem ou quadro de GIF pelo Direct2D. Sem bitmap, fundo preto.
-    pub fn draw_bitmap(&self, gpu: &Gpu, bitmap: Option<&ID2D1Bitmap1>, size: (u32, u32)) -> Result<()> {
-        self.paint(gpu, Content::Media(bitmap.map(|b| (b, size))))
+    pub fn draw_bitmap(&mut self, gpu: &Gpu, bitmap: Option<&ID2D1Bitmap1>, size: (u32, u32)) -> Result<()> {
+        let Some(back_buffer) = self.back_buffer()? else { return Ok(()) };
+        self.compose_bitmap(gpu, bitmap, size, &back_buffer)?;
+        self.finish(gpu, &back_buffer)
+    }
+
+    /// Monta a imagem em `screen`, uma textura do tamanho do monitor.
+    pub fn compose_bitmap(
+        &self,
+        gpu: &Gpu,
+        bitmap: Option<&ID2D1Bitmap1>,
+        size: (u32, u32),
+        screen: &ID3D11Texture2D,
+    ) -> Result<()> {
+        self.compose(gpu, Content::Media(bitmap.map(|b| (b, size))), &screen.cast()?)
+    }
+
+    /// Confere se a janela está exatamente sobre o monitor dela e a põe de volta se o Explorer a
+    /// tirou do lugar. Verdadeiro quando precisou mexer.
+    pub fn keep_in_place(&self, workerw: HWND) -> Result<bool> {
+        let Some(screen) = &self.screen else { return Ok(false) };
+        let mut now = RECT::default();
+        unsafe { GetWindowRect(screen.hwnd, &mut now)? };
+        if now == self.monitor.rect {
+            return Ok(false);
+        }
+        desktop::place(screen.hwnd, workerw, self.monitor.rect)?;
+        Ok(true)
     }
 
     /// Desenha `source` (pixels da imagem) em `dest` (pixels da tela), passando pelo ajuste de cor.
@@ -233,17 +363,17 @@ impl Surface {
                 M12: 0.0,
                 M21: 0.0,
                 M22: sy,
-                M31: dest.left - source.left * sx,
-                M32: dest.top - source.top * sy,
+                // O canto de `source` já cai na origem: o DrawImage desconta o recorte sozinho.
+                M31: dest.left,
+                M32: dest.top,
             });
             dc.DrawImage(&output, None, Some(&source), mode, D2D1_COMPOSITE_MODE_SOURCE_OVER);
             dc.SetTransform(&Matrix3x2::identity());
         }
     }
 
-    fn paint(&self, gpu: &Gpu, content: Content) -> Result<()> {
+    fn compose(&self, gpu: &Gpu, content: Content, screen: &IDXGISurface) -> Result<()> {
         unsafe {
-            let back_buffer: IDXGISurface = self.swapchain.GetBuffer(0)?;
             let props = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -254,15 +384,22 @@ impl Surface {
                 bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
                 colorContext: ManuallyDrop::new(None),
             };
-            let target = gpu.d2d.CreateBitmapFromDxgiSurface(&back_buffer, Some(&props))?;
+            let target = gpu.d2d.CreateBitmapFromDxgiSurface(screen, Some(&props))?;
             gpu.d2d.SetTarget(&target);
             gpu.d2d.BeginDraw();
             gpu.d2d.Clear(Some(&BLACK));
             match content {
-                Content::Base(base) => {
-                    let (w, h) = (self.monitor.width() as f32, self.monitor.height() as f32);
-                    let all = D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h };
-                    self.draw(gpu, base, all, all, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+                Content::Video(base, frame) => {
+                    if let Some(p) = self.placement {
+                        let (from, to) = (frame.part, p.target);
+                        let same_size = from.right - from.left == to.right - to.left && from.bottom - from.top == to.bottom - to.top;
+                        let mode = if same_size {
+                            D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR
+                        } else {
+                            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
+                        };
+                        self.draw(gpu, base, to_f32(to), to_f32(from), mode);
+                    }
                 }
                 Content::Media(Some((bitmap, size))) => {
                     if let Some(p) = self.placement {
@@ -273,36 +410,73 @@ impl Surface {
                             right: p.source.right * w,
                             bottom: p.source.bottom * h,
                         };
-                        let dest = D2D_RECT_F {
-                            left: p.target.left as f32,
-                            top: p.target.top as f32,
-                            right: p.target.right as f32,
-                            bottom: p.target.bottom as f32,
-                        };
-                        self.draw(gpu, bitmap, dest, source, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+                        self.draw(gpu, bitmap, to_f32(p.target), source, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
                     }
                 }
                 Content::Media(None) => {}
             }
             let drawn = gpu.d2d.EndDraw(None, None);
             gpu.d2d.SetTarget(None::<&ID2D1Image>);
-            drawn?;
+            drawn
+        }
+    }
+
+    /// Põe por cima o que resta do wallpaper anterior, se há uma passagem, e mostra o quadro.
+    fn finish(&mut self, gpu: &Gpu, screen: &ID3D11Texture2D) -> Result<()> {
+        if let Some(fade) = &self.fade {
+            match fade_left(fade.started.elapsed()) {
+                Some(left) => overlay(gpu, &fade.from.bitmap, left, &screen.cast()?)?,
+                None => self.fade = None,
+            }
         }
         self.present()
     }
 
+    fn back_buffer(&self) -> Result<Option<ID3D11Texture2D>> {
+        self.screen.as_ref().map(|s| unsafe { s.swapchain.GetBuffer(0) }).transpose()
+    }
+
     fn present(&self) -> Result<()> {
         // Sem esperar vsync aqui: o laço principal já sincroniza com o compositor.
-        unsafe { self.swapchain.Present(0, DXGI_PRESENT(0)).ok() }
+        match &self.screen {
+            Some(screen) => unsafe { screen.swapchain.Present(0, DXGI_PRESENT(0)).ok() },
+            None => Ok(()),
+        }
     }
 }
 
-impl Drop for Surface {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
-        }
+/// Desenha `picture` sobre o que já está em `screen`, com a opacidade pedida.
+fn overlay(gpu: &Gpu, picture: &ID2D1Bitmap1, opacity: f32, screen: &IDXGISurface) -> Result<()> {
+    let props = D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        colorContext: ManuallyDrop::new(None),
+    };
+    unsafe {
+        let target = gpu.d2d.CreateBitmapFromDxgiSurface(screen, Some(&props))?;
+        gpu.d2d.SetTarget(&target);
+        gpu.d2d.BeginDraw();
+        gpu.d2d.DrawBitmap(picture, None, opacity, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None);
+        let drawn = gpu.d2d.EndDraw(None, None);
+        gpu.d2d.SetTarget(None::<&ID2D1Image>);
+        drawn
     }
+}
+
+fn clear(gpu: &Gpu, texture: &ID3D11Texture2D) -> Result<()> {
+    let mut view = None;
+    unsafe {
+        gpu.device.CreateRenderTargetView(texture, None, Some(&mut view))?;
+        let view = view.expect("CreateRenderTargetView sem vista");
+        gpu.device.GetImmediateContext()?.ClearRenderTargetView(&view, &[0.0, 0.0, 0.0, 1.0]);
+    }
+    Ok(())
+}
+
+fn to_f32(r: RECT) -> D2D_RECT_F {
+    D2D_RECT_F { left: r.left as f32, top: r.top as f32, right: r.right as f32, bottom: r.bottom as f32 }
 }
 
 fn register_class() -> Result<()> {
@@ -330,6 +504,16 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fade_goes_smoothly_from_the_old_picture_to_the_new() {
+        assert_eq!(fade_left(Duration::ZERO), Some(1.0));
+        let half = fade_left(FADE / 2).unwrap();
+        assert!((half - 0.5).abs() < 0.01, "{half}");
+        let steps: Vec<f32> = (0..70).map(|i| fade_left(Duration::from_millis(i * 10)).unwrap()).collect();
+        assert!(steps.windows(2).all(|w| w[1] <= w[0] && w[0] - w[1] < 0.03), "sem degrau");
+        assert_eq!(fade_left(FADE), None);
+    }
 
     #[test]
     fn untouched_look_is_the_identity_matrix() {
