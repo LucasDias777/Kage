@@ -10,6 +10,14 @@ pub struct Note {
 
 pub const NOTES: &[Note] = &[
     Note {
+        version: "0.1.8",
+        date: "24 de dezembro de 2026",
+        title: "Abas mais claras",
+        items: &[
+            "Em Minha biblioteca e em Skins, a barrinha que marca a aba aberta agora fica embaixo do ícone e do nome, e não só do nome.",
+        ],
+    },
+    Note {
         version: "0.1.7",
         date: "24 de dezembro de 2026",
         title: "Atualizou, voltou para a tela",

@@ -739,8 +739,8 @@ export component App inherits Window {
                 padding-bottom: 4px;
                 spacing: 4px;
                 if !root.settings-open: TabRow {
-                    bar-x: root.tab == 0 ? library.x + library.word-x : skins.x + skins.word-x;
-                    bar-width: root.tab == 0 ? library.word-width : skins.word-width;
+                    bar-x: root.tab == 0 ? library.x + library.content-x : skins.x + skins.content-x;
+                    bar-width: root.tab == 0 ? library.content-width : skins.content-width;
                     library := TopTab {
                         icon: @image-url("icons/layout-grid.svg");
                         label: "Minha biblioteca";
@@ -767,16 +767,16 @@ export component App inherits Window {
                 }
                 if root.settings-open: Rectangle { width: 6px; }
                 if root.settings-open: TabRow {
-                    bar-x: root.settings-tab == 0 ? general.x + general.word-x
-                        : root.settings-tab == 1 ? performance.x + performance.word-x
-                        : root.settings-tab == 2 ? background-tab.x + background-tab.word-x
-                        : root.settings-tab == 3 ? saver.x + saver.word-x
-                        : system.x + system.word-x;
-                    bar-width: root.settings-tab == 0 ? general.word-width
-                        : root.settings-tab == 1 ? performance.word-width
-                        : root.settings-tab == 2 ? background-tab.word-width
-                        : root.settings-tab == 3 ? saver.word-width
-                        : system.word-width;
+                    bar-x: root.settings-tab == 0 ? general.x + general.content-x
+                        : root.settings-tab == 1 ? performance.x + performance.content-x
+                        : root.settings-tab == 2 ? background-tab.x + background-tab.content-x
+                        : root.settings-tab == 3 ? saver.x + saver.content-x
+                        : system.x + system.content-x;
+                    bar-width: root.settings-tab == 0 ? general.content-width
+                        : root.settings-tab == 1 ? performance.content-width
+                        : root.settings-tab == 2 ? background-tab.content-width
+                        : root.settings-tab == 3 ? saver.content-width
+                        : system.content-width;
                     general := TopTab {
                         label: root.settings-tabs[0];
                         active: root.settings-tab == 0;

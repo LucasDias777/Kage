@@ -83,7 +83,7 @@ export component CaptionButton inherits Rectangle {
     }
 }
 
-// Linha de abas: a barrinha tem o tamanho da palavra selecionada e desliza até a próxima.
+// Linha de abas: a barrinha pega o ícone e a palavra da aba selecionada e desliza até a próxima.
 export component TabRow inherits Rectangle {
     in property <length> bar-x;
     in property <length> bar-width;
@@ -107,9 +107,9 @@ export component TopTab inherits Rectangle {
     in property <string> label;
     in property <bool> active;
     in property <bool> enabled: true;
-    // Onde está a palavra dentro da aba, para a barrinha do TabRow.
-    out property <length> word-x: row.x + word.x;
-    out property <length> word-width: bold.preferred-width;
+    // Onde estão o ícone e a palavra dentro da aba, para a barrinha do TabRow.
+    out property <length> content-x: (self.width - self.content-width) / 2;
+    out property <length> content-width: row.preferred-width;
     callback clicked;
     accessible-role: tab;
     accessible-label: label;
@@ -133,7 +133,7 @@ export component TopTab inherits Rectangle {
                 source: root.icon;
             }
         }
-        word := Text {
+        Text {
             width: bold.preferred-width;
             text: label;
             color: root.enabled ? Theme.text : Theme.muted;
