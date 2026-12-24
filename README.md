@@ -18,7 +18,7 @@
 <p>
   <img alt="Windows 10 e 11" src="https://img.shields.io/badge/Windows-10_|_11-0078D4?style=for-the-badge" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-CE422B?style=for-the-badge&logo=rust&logoColor=white" />
-  <img alt="Versão 0.1.6" src="https://img.shields.io/badge/Vers%C3%A3o-0.1.6-00c46a?style=for-the-badge" />
+  <img alt="Versão 0.1.7" src="https://img.shields.io/badge/Vers%C3%A3o-0.1.7-00c46a?style=for-the-badge" />
   <img alt="Feito com Slint" src="https://img.shields.io/badge/Feito_com-Slint-2379F4?style=for-the-badge" />
 </p>
 
@@ -80,8 +80,8 @@
 | **Janela leve** | Biblioteca, skins e configurações numa janela própria, com barra de título do Kage, tema claro e escuro e fundo personalizado. Fechada, não gasta nada: quem fica rodando é só o motor |
 | **Ícone na bandeja** | Dois cliques abrem a janela. O clique direito traz Abrir o Kage, Fechar todos os wallpapers, Pausar wallpapers (o ícone fica cinza), Alterar wallpaper (sorteia outro da biblioteca; com o carrossel ligado, passa para o próximo), Customizar wallpaper, o estado da atualização, Relatar um problema e Sair. Dá para esconder o ícone em Configurações › Geral |
 | **Inicia com o Windows** | Uma chave em Configurações › Geral; o motor abre sozinho com o seu usuário, sem permissão de administrador |
-| **Atualização pelo app** | Procura versão nova nas Releases deste repositório, avisa com um balão na bandeja mesmo com a janela fechada, mostra o que muda e troca os arquivos com um clique |
-| **Novidades** | Depois de cada atualização, uma tela conta o que entrou na versão |
+| **Atualização pelo app** | Procura versão nova nas Releases deste repositório e avisa num cartão na janela ou, com ela fechada, pela notificação do Windows. **Instalar agora** baixa, confere, troca os arquivos e o Kage volta sozinho na versão nova |
+| **Novidades** | Depois de cada atualização, um cartão conta que deu certo e leva à tela com o que entrou na versão |
 
 <table>
   <tr>
@@ -210,13 +210,13 @@ Os dois arquivos, `kage.exe` (a janela) e `kage-engine.exe` (o motor), ficam sem
 
 ## Atualização
 
-O Kage procura versão nova nas [Releases](https://github.com/LucasDias777/Kage/releases) deste repositório, que é público: não precisa de login nem de conta no GitHub. O motor procura logo depois de ligar e a cada 12 horas e avisa com um balão na bandeja (clique nele para ver o que muda); a janela procura ao abrir. Também dá para procurar a qualquer hora em **Mais opções** (os três pontinhos) › **Atualizações**, ou pelo item de atualização do menu da bandeja.
+O Kage procura versão nova nas [Releases](https://github.com/LucasDias777/Kage/releases) deste repositório, que é público: não precisa de login nem de conta no GitHub. O motor procura logo depois de ligar e a cada 12 horas; a janela, ao abrir. Com a janela à vista, o aviso é um cartão no canto dela, com o que muda; com ela fechada, é uma notificação do Windows. Os dois têm **Instalar agora** e **Depois**, que deixa o aviso para daqui a 3 dias. Também dá para procurar a qualquer hora em **Mais opções** (os três pontinhos) › **Atualizações**, ou pelo item de atualização do menu da bandeja.
 
 <div align="center">
   <img src="docs/imagens/atualizacoes.png" alt="Tela de atualizações" width="560" />
 </div>
 
-Quando há versão nova, aparece um pontinho azul nos três pontinhos e a tela de Atualizações mostra o que muda. **Atualizar agora** baixa o `kage.exe` e o `kage-engine.exe` novos, confere o tamanho e o SHA-256 que o GitHub publica, troca os da pasta, reabre o motor e abre a janela já na versão nova, com a tela de **Novidades**. Wallpapers, skins e configurações ficam. Se algo falhar, a tela diz o motivo e o Kage continua na versão de antes.
+Quando há versão nova, aparece um pontinho azul nos três pontinhos e a tela de Atualizações mostra o que muda. Instalar baixa o `kage.exe` e o `kage-engine.exe` novos, confere o tamanho e o SHA-256 que o GitHub publica, troca os da pasta e confere se a versão nova abre no seu PC. Depois o motor reabre e a janela fecha e volta sozinha, no mesmo lugar, com um cartão que confirma a atualização. Wallpapers, skins e configurações ficam. Se algo falhar, o Kage diz o motivo e continua na versão de antes.
 
 Baixar o `Kage.zip` de novo e extrair por cima (com o Kage fechado) também atualiza.
 
@@ -225,6 +225,7 @@ Baixar o `Kage.zip` de novo e extrair por cima (com o Kage fechado) também atua
 1. Em **Configurações** › **Geral**, desligue **Iniciar com o Windows**.
 2. Clique com o botão direito no ícone do Kage na bandeja e em **Sair** (ou, em **Configurações** › **Sistema**, clique em **Parar**).
 3. Apague a pasta onde você extraiu o Kage e, se quiser apagar também a biblioteca e as configurações, a pasta `%APPDATA%\Kage`. Os seus vídeos e imagens moram nela: antes de apagar, use **Remover da biblioteca** nos que quiser guardar, e eles voltam para a pasta de origem.
+4. Se o Kage já mostrou uma notificação do Windows, ela deixou dois registros do seu usuário, que dão o nome e os botões dela. Para tirar, no PowerShell: `reg delete HKCU\Software\Classes\kage /f` e `reg delete HKCU\Software\Classes\AppUserModelId\LucasDias777.Kage /f`.
 
 ## Compilar a partir do código
 

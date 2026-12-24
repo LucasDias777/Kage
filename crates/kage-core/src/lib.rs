@@ -35,7 +35,17 @@ pub enum UiCommand {
     Updates = 1,
     Customize = 2,
     News = 3,
+    /// O motor achou versão nova com a janela aberta: ela avisa num cartão, sem abrir diálogo.
+    NewVersion = 4,
+    /// "Instalar agora" na notificação do Windows: baixa e instala mostrando o andamento.
+    Install = 5,
 }
+
+/// Endereços que os botões da notificação do Windows abrem (`kage:atualizar`). O Windows chama o
+/// `kage.exe` com eles.
+pub const URL_SCHEME: &str = "kage";
+/// O pedido do botão "Depois" (`kage:depois/0.2.0`), que não abre a janela.
+pub const URL_LATER: &str = "depois";
 
 impl UiCommand {
     pub fn arg(self) -> &'static str {
@@ -44,16 +54,26 @@ impl UiCommand {
             Self::Updates => "atualizacoes",
             Self::Customize => "customizar",
             Self::News => "novidades",
+            Self::NewVersion => "versao-nova",
+            Self::Install => "atualizar",
         }
     }
 
+    const ALL: [Self; 6] = [Self::Show, Self::Updates, Self::Customize, Self::News, Self::NewVersion, Self::Install];
+
     pub fn from_arg(arg: &str) -> Option<Self> {
-        [Self::Show, Self::Updates, Self::Customize, Self::News].into_iter().find(|c| c.arg() == arg)
+        Self::ALL.into_iter().find(|c| c.arg() == arg)
     }
 
     pub fn from_code(code: usize) -> Option<Self> {
-        [Self::Show, Self::Updates, Self::Customize, Self::News].into_iter().find(|c| *c as usize == code)
+        Self::ALL.into_iter().find(|c| *c as usize == code)
     }
+}
+
+/// O pedido dentro de um endereço `kage:atualizar`. O Windows pode pôr uma barra no fim.
+pub fn url_request(arg: &str) -> Option<&str> {
+    let (scheme, request) = arg.split_once(':')?;
+    scheme.eq_ignore_ascii_case(URL_SCHEME).then(|| request.trim_matches('/'))
 }
 
 /// `%APPDATA%\Kage`.
@@ -71,4 +91,28 @@ pub fn thumbnails_dir() -> PathBuf {
 
 pub fn engine_log_path() -> PathBuf {
     data_dir().join("engine.log")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notification_addresses_become_requests() {
+        assert_eq!(url_request("kage:atualizar").and_then(UiCommand::from_arg), Some(UiCommand::Install));
+        assert_eq!(url_request("KAGE:atualizacoes/").and_then(UiCommand::from_arg), Some(UiCommand::Updates));
+        assert_eq!(url_request("kage://atualizar/"), Some("atualizar"));
+        assert_eq!(url_request("kage:depois/0.2.0").and_then(|r| r.split_once('/')), Some((URL_LATER, "0.2.0")));
+        assert_eq!(url_request("http://exemplo"), None);
+        assert_eq!(url_request("--abrir"), None);
+        assert_eq!(url_request("kage:formatar").and_then(UiCommand::from_arg), None);
+    }
+
+    #[test]
+    fn every_command_survives_the_message_and_the_command_line() {
+        for command in UiCommand::ALL {
+            assert_eq!(UiCommand::from_code(command as usize), Some(command));
+            assert_eq!(UiCommand::from_arg(command.arg()), Some(command));
+        }
+    }
 }

@@ -3,9 +3,12 @@
 //! os da pasta do Kage. Não precisa de login: o repositório é público.
 //!
 //! A troca usa o fato de o Windows deixar renomear um .exe aberto: o atual vira `.old`, o novo
-//! entra no lugar e o motor é reaberto. Os `.old` saem na próxima abertura da janela.
+//! entra no lugar e é aberto uma vez para conferir que funciona neste PC. Se não abrir, o antigo
+//! volta. Depois o motor e a janela reabrem na versão nova, que apaga os `.old`.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 pub use kage_core::release::{Asset, REPO, Release, current_version, is_newer, latest};
 use kage_core::release::http_client;
@@ -21,6 +24,10 @@ use windows_future::{AsyncOperationProgressHandler, IAsyncOperationWithProgress}
 pub const FILES: [&str; 2] = ["kage.exe", "kage-engine.exe"];
 /// Pasta temporária do download, dentro da pasta do Kage (mesmo disco, então a troca é um rename).
 const STAGING: &str = ".atualizacao";
+/// O `kage.exe` aberto com isto sai na hora, sem janela: é a conferência da versão recém-instalada.
+pub const CHECK_ARG: &str = "--conferir";
+/// Tempo para a versão nova responder; o antivírus pode ler o arquivo inteiro na primeira vez.
+const CHECK_LIMIT: Duration = Duration::from_secs(30);
 
 /// Pasta onde o Kage está instalado: a deste .exe.
 pub fn install_dir() -> Option<PathBuf> {
@@ -94,8 +101,28 @@ fn sha256(bytes: &[u8]) -> Result<String, String> {
     hash.map(|h| h.to_string().to_ascii_lowercase()).map_err(|e| format!("não calculou o SHA-256 ({})", e.message()))
 }
 
-/// Troca os .exe da pasta pelos baixados. Se um falhar, devolve os que já tinha trocado.
-pub fn install(dir: &Path, downloaded: &[PathBuf]) -> Result<(), String> {
+/// O `kage.exe` da pasta abre e responde?
+pub fn check(dir: &Path) -> Result<(), String> {
+    let mut process = Command::new(dir.join(FILES[0]))
+        .arg(CHECK_ARG)
+        .spawn()
+        .map_err(|e| format!("a versão nova não abriu neste PC (erro {})", e.raw_os_error().unwrap_or_default()))?;
+    let start = Instant::now();
+    loop {
+        match process.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(None) if start.elapsed() < CHECK_LIMIT => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = process.kill();
+                let _ = process.wait();
+                return Err("a versão nova não abriu neste PC".into());
+            }
+        }
+    }
+}
+
+/// Troca os .exe da pasta pelos baixados e confere com `check`. Se algo falhar, os antigos voltam.
+pub fn install(dir: &Path, downloaded: &[PathBuf], check: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
     let mut swapped: Vec<(PathBuf, PathBuf)> = Vec::new();
     let undo = |swapped: &[(PathBuf, PathBuf)]| {
         for (target, old) in swapped.iter().rev() {
@@ -121,7 +148,7 @@ pub fn install(dir: &Path, downloaded: &[PathBuf]) -> Result<(), String> {
         swapped.push((target, old));
     }
     let _ = std::fs::remove_dir_all(dir.join(STAGING));
-    Ok(())
+    check(dir).inspect_err(|_| undo(&swapped))
 }
 
 /// `kage.exe.old`, ou `kage.exe.1.old` se o anterior ainda estiver aberto e não sair.
@@ -136,17 +163,57 @@ fn free_old_name(target: &Path) -> PathBuf {
     candidate
 }
 
-/// Apaga o que sobrou da última atualização (os .exe antigos e downloads pela metade).
+/// Apaga o que sobrou da última atualização (os .exe antigos e downloads pela metade). O antigo
+/// ainda pode estar fechando: insiste por alguns segundos, em segundo plano.
 pub fn clean_leftovers() {
     let Some(dir) = install_dir() else { return };
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().ends_with(".old") {
-                let _ = std::fs::remove_file(entry.path());
+    let _ = std::fs::remove_dir_all(dir.join(STAGING));
+    std::thread::spawn(move || {
+        for _ in 0..20 {
+            if !remove_old(&dir, "") {
+                return;
             }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+/// Um `kage.exe` antigo ainda está aberto: o arquivo dele não sai da pasta.
+pub fn old_window_running() -> bool {
+    install_dir().is_some_and(|dir| remove_old(&dir, FILES[0]))
+}
+
+/// Apaga os `.old` cujo nome começa com `name`. Devolve verdadeiro se sobrou algum.
+fn remove_old(dir: &Path, name: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    let mut left = false;
+    for entry in entries.flatten() {
+        let file = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if file.starts_with(name) && file.ends_with(".old") {
+            left |= std::fs::remove_file(entry.path()).is_err();
         }
     }
-    let _ = std::fs::remove_dir_all(dir.join(STAGING));
+    left
+}
+
+/// Quantas mudanças cabem no cartão, e a partir de que tamanho um "Assunto:" já diz tudo sozinho.
+const HIGHLIGHTS: usize = 3;
+const CLEAR_ALONE: usize = 20;
+
+/// O começo das primeiras mudanças, para o cartão. `items` são as linhas da lista de novidades.
+pub fn highlights<'a>(items: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let first_part = |item: &str| {
+        let sentence = item.split(". ").next().unwrap_or(item);
+        let subject = sentence.split(": ").next().unwrap_or(sentence);
+        let short = if subject.chars().count() >= CLEAR_ALONE { subject } else { sentence };
+        short.trim().trim_end_matches('.').to_string()
+    };
+    items.into_iter().map(first_part).filter(|t| !t.is_empty()).take(HIGHLIGHTS).collect()
+}
+
+/// As linhas de lista das notas já limpas por [`plain_notes`].
+pub fn note_items(notes: &str) -> impl Iterator<Item = &str> {
+    notes.lines().filter_map(|l| l.strip_prefix("•  "))
 }
 
 /// Markdown da release em texto simples para a janela: sem `#`, `**` e com "•" nas listas.
@@ -195,10 +262,40 @@ mod tests {
         std::fs::create_dir_all(&staging).unwrap();
         std::fs::write(dir.join("kage.exe"), b"velho").unwrap();
         std::fs::write(staging.join("kage.exe"), b"novo").unwrap();
-        install(&dir, &[staging.join("kage.exe")]).unwrap();
+        install(&dir, &[staging.join("kage.exe")], |_| Ok(())).unwrap();
         assert_eq!(std::fs::read(dir.join("kage.exe")).unwrap(), b"novo");
         assert_eq!(std::fs::read(dir.join("kage.exe.old")).unwrap(), b"velho");
         assert!(!staging.exists());
+        assert!(!remove_old(&dir, "kage.exe"));
+        assert!(!dir.join("kage.exe.old").exists() && dir.join("kage.exe").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_version_that_does_not_open_gives_the_old_one_back() {
+        let dir = std::env::temp_dir().join(format!("kage-update-undo-{}", std::process::id()));
+        let staging = dir.join(STAGING);
+        std::fs::create_dir_all(&staging).unwrap();
+        for name in FILES {
+            std::fs::write(dir.join(name), b"velho").unwrap();
+            std::fs::write(staging.join(name), b"novo").unwrap();
+        }
+        let failed = install(&dir, &FILES.map(|n| staging.join(n)), check);
+        assert!(failed.is_err_and(|e| e.contains("não abriu")), "um texto não é um programa");
+        for name in FILES {
+            assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"velho", "{name}");
+        }
+        assert!(!remove_old(&dir, ""), "não sobra .old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_card_gets_the_start_of_the_first_changes() {
+        let notes = plain_notes("## Título\n\n- Carrossel: os wallpapers trocam sozinhos. Passa por tudo.\n- Trocar de wallpaper não pisca mais: um some enquanto o outro aparece.\n- Terceira.\n- Quarta.");
+        assert_eq!(
+            highlights(note_items(&notes)),
+            ["Carrossel: os wallpapers trocam sozinhos", "Trocar de wallpaper não pisca mais", "Terceira"]
+        );
+        assert!(highlights(note_items("sem lista")).is_empty());
     }
 }

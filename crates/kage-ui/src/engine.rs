@@ -50,6 +50,21 @@ pub fn stop() {
     }
 }
 
+/// Fecha o motor e abre de novo, com o .exe que estiver na pasta. Parado, continua parado.
+pub fn restart() {
+    if !is_running() {
+        return;
+    }
+    stop();
+    for _ in 0..50 {
+        if !is_running() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = start();
+}
+
 /// RAM privada do motor em MB, para o rodapé.
 pub fn memory_mb() -> Option<u64> {
     let hwnd = window()?;

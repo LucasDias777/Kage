@@ -10,6 +10,17 @@ pub struct Note {
 
 pub const NOTES: &[Note] = &[
     Note {
+        version: "0.1.7",
+        date: "24 de dezembro de 2026",
+        title: "Atualizou, voltou para a tela",
+        items: &[
+            "O Kage volta sozinho depois de atualizar: a janela fecha, reabre na versão nova, no mesmo lugar, e um cartão conta que deu certo. Antes ela podia fechar e não voltar.",
+            "Aviso de versão nova num cartão: mostra o que muda e instala ali mesmo, com o andamento na tela. O botão Depois deixa o aviso para daqui a 3 dias.",
+            "Aviso também com a janela fechada: a notificação do Windows traz os botões Instalar agora e Depois.",
+            "Atualização mais segura: antes de fechar, o Kage confere se a versão nova abre no seu PC. Se não abrir, a de antes volta para o lugar.",
+        ],
+    },
+    Note {
         version: "0.1.6",
         date: "24 de dezembro de 2026",
         title: "Carrossel, arrastar para adicionar e telas novas",

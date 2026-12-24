@@ -426,8 +426,32 @@ pub struct General {
     pub check_updates: bool,
     /// Abrir a janela no meio da tela, com o tamanho que ela tinha, em vez de onde ficou.
     pub center_window: bool,
-    /// Última versão cujas novidades a janela já mostrou.
+    /// Última versão que a janela já abriu: a primeira abertura de uma mais nova conta que atualizou.
     pub seen_version: String,
+    pub update_later: UpdateLater,
+}
+
+/// "Depois" no aviso de versão nova.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateLater {
+    pub version: String,
+    /// Segundos desde 1970: até quando essa versão fica sem aviso.
+    pub until: u64,
+}
+
+/// Quanto o "Depois" segura o aviso.
+const LATER: u64 = 3 * 24 * 60 * 60;
+
+impl General {
+    /// Pode avisar que saiu a `version`: ninguém pediu para deixar para depois, ou o prazo passou.
+    pub fn may_announce(&self, version: &str, now: u64) -> bool {
+        self.update_later.version != version || now >= self.update_later.until
+    }
+
+    pub fn announce_later(&mut self, version: &str, now: u64) {
+        self.update_later = UpdateLater { version: version.to_string(), until: now + LATER };
+    }
 }
 
 impl Default for General {
@@ -442,6 +466,7 @@ impl Default for General {
             check_updates: true,
             center_window: false,
             seen_version: String::new(),
+            update_later: UpdateLater::default(),
         }
     }
 }
@@ -821,6 +846,16 @@ pub fn wallpaper_id(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn later_holds_the_notice_of_that_version_only_for_some_days() {
+        let mut general = General::default();
+        assert!(general.may_announce("0.2.0", 1_000));
+        general.announce_later("0.2.0", 1_000);
+        assert!(!general.may_announce("0.2.0", 1_000 + LATER - 1));
+        assert!(general.may_announce("0.2.0", 1_000 + LATER), "o prazo passou");
+        assert!(general.may_announce("0.3.0", 1_001), "saiu outra versão");
+    }
 
     fn with_library(names: &[&str]) -> (Config, Vec<String>) {
         let mut cfg = Config::default();

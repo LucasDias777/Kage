@@ -1,0 +1,203 @@
+// Cartão de atualização, no canto da janela: avisa que saiu versão nova, mostra a instalação andar
+// e, na volta, conta que o Kage atualizou.
+
+import { Theme } from "theme.slint";
+import { IconButton, Icon, PrimaryButton, SecondaryButton } from "controls.slint";
+
+export component UpdateCard inherits Rectangle {
+    // Acabou de atualizar; senão, é o aviso de versão nova e a instalação dela.
+    in property <bool> updated;
+    // O update-state da janela: 3 versão nova, 4 baixando, 5 instalando, 6 erro.
+    in property <int> state;
+    in property <string> version;
+    in property <string> current;
+    in property <string> step;
+    in property <string> detail;
+    in property <float> progress;
+    in property <[string]> changes;
+    callback install();
+    callback later();
+    callback news();
+    callback close();
+    property <bool> busy: !root.updated && (root.state == 4 || root.state == 5);
+    property <bool> failed: !root.updated && root.state == 6;
+    property <float> shown: 0;
+    animate shown { duration: 180ms; easing: ease-out; }
+    init => { self.shown = 1; }
+    opacity: self.shown;
+    width: 344px;
+    height: content.preferred-height;
+    border-radius: 8px;
+    background: Theme.flyout;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    accessible-role: groupbox;
+    accessible-label: root.updated ? "Kage atualizado" : "Atualização do Kage";
+    // Segura o clique e, com o mouse em cima, o relógio.
+    over := TouchArea { }
+    Timer {
+        interval: root.updated ? 15s : 20s;
+        running: !root.busy && !root.failed && !over.has-hover;
+        triggered => { root.close(); }
+    }
+    content := VerticalLayout {
+        padding: 16px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                Image {
+                    width: 36px;
+                    height: 36px;
+                    source: @image-url("../../../assets/brand/kage-notification.png");
+                    image-fit: contain;
+                }
+                // Selo do resultado, no canto do símbolo.
+                if root.updated || root.failed: Rectangle {
+                    x: 22px;
+                    y: 22px;
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: Theme.flyout;
+                    Icon {
+                        width: 16px;
+                        height: 16px;
+                        source: root.failed ? @image-url("icons/triangle-alert.svg") : @image-url("icons/circle-check.svg");
+                        colorize: root.failed ? Theme.danger : Theme.accent-text;
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.updated ? "Kage atualizado" : "Kage " + root.version;
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.updated ? "Você está na versão " + root.current
+                        : root.busy ? root.step
+                        : root.failed ? "Não deu para atualizar"
+                        : "Versão nova · você está na " + root.current;
+                    color: root.failed ? Theme.danger : Theme.secondary;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+            // A instalação não para no meio: sem X enquanto ela anda.
+            if !root.busy: VerticalLayout {
+                alignment: start;
+                IconButton {
+                    width: 32px;
+                    height: 32px;
+                    icon: @image-url("icons/x.svg");
+                    tip: "Fechar aviso";
+                    clicked => {
+                        if root.updated || root.failed {
+                            root.close();
+                        } else {
+                            root.later();
+                        }
+                    }
+                }
+            }
+        }
+        if root.failed || root.changes.length > 0: Rectangle {
+            height: 1px;
+            background: Theme.stroke;
+        }
+        if root.failed: Text {
+            width: root.width - 32px;
+            text: root.detail;
+            color: Theme.secondary;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        if !root.failed && root.changes.length > 0: VerticalLayout {
+            spacing: 6px;
+            for change in root.changes: HorizontalLayout {
+                spacing: 9px;
+                VerticalLayout {
+                    padding-top: 7px;
+                    alignment: start;
+                    Rectangle {
+                        width: 5px;
+                        height: 5px;
+                        border-radius: 2.5px;
+                        background: Theme.muted;
+                    }
+                }
+                Text {
+                    // Largura fixa para a altura do cartão contar as linhas. Até duas; o resto está
+                    // em Novidades.
+                    width: root.width - 46px;
+                    height: Math.min(self.preferred-height, 36px);
+                    text: change;
+                    color: Theme.text;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                    overflow: elide;
+                }
+            }
+        }
+        // Da altura dos botões, para o cartão não pular ao clicar em Instalar agora.
+        if root.busy: VerticalLayout {
+            min-height: 32px;
+            alignment: center;
+            spacing: 8px;
+            Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.stroke;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * (root.state == 5 ? 1 : root.progress);
+                    height: parent.height;
+                    border-radius: 2px;
+                    background: Theme.accent-text;
+                }
+            }
+            Text {
+                width: root.width - 32px;
+                text: root.detail;
+                color: Theme.secondary;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+        if !root.busy: HorizontalLayout {
+            spacing: 8px;
+            PrimaryButton {
+                horizontal-stretch: 1;
+                icon: root.updated ? @image-url("icons/sparkles.svg") : root.failed ? @image-url("icons/refresh-cw.svg") : @image-url("icons/download.svg");
+                text: root.updated ? "Ver novidades" : root.failed ? "Tentar de novo" : "Instalar agora";
+                clicked => {
+                    if root.updated {
+                        root.news();
+                    } else {
+                        root.install();
+                    }
+                }
+            }
+            SecondaryButton {
+                width: 120px;
+                icon: root.updated ? @image-url("icons/check.svg") : root.failed ? @image-url("icons/x.svg") : @image-url("icons/timer.svg");
+                text: root.updated ? "OK" : root.failed ? "Fechar" : "Depois";
+                clicked => {
+                    if root.updated || root.failed {
+                        root.close();
+                    } else {
+                        root.later();
+                    }
+                }
+            }
+        }
+    }
+}
