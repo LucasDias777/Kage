@@ -80,6 +80,9 @@ pub fn http_client() -> windows_core::Result<HttpClient> {
 /// A última release publicada. `Ok(None)` quando o repositório ainda não tem nenhuma.
 pub fn latest() -> Result<Option<Release>, String> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    // Em compilação de teste, `KAGE_RELEASE_URL` traz a resposta de outro endereço.
+    #[cfg(debug_assertions)]
+    let url = std::env::var("KAGE_RELEASE_URL").unwrap_or(url);
     let response = http_client()
         .and_then(|c| c.GetAsync(&Uri::CreateUri(&HSTRING::from(url))?)?.join())
         .map_err(|e| format!("sem conexão com o GitHub ({})", e.message()))?;

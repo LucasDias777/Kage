@@ -39,6 +39,7 @@ mod skins;
 mod surface;
 mod sysinfo;
 mod thumb;
+mod toast;
 mod tray;
 mod video;
 mod watch;

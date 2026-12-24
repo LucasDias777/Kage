@@ -1,8 +1,9 @@
 //! Ícone do Kage na bandeja do sistema. Duplo clique abre a janela; o clique direito abre o menu:
 //! Abrir o Kage, Fechar todos os wallpapers, Pausar wallpapers, Alterar wallpaper, Customizar
 //! wallpaper, o estado da atualização, Relatar um problema e Sair. Pausado pelo menu, o ícone
-//! fica cinza. O motor também procura versão nova (logo depois de abrir e a cada 12 horas) e
-//! avisa por um balão quando há uma.
+//! fica cinza. O motor também procura versão nova (logo depois de abrir e a cada 12 horas) e avisa:
+//! pela janela do Kage, se ela estiver à vista; senão, por uma notificação do Windows; e, se o
+//! Windows não a aceitar, pelo balão do ícone.
 //!
 //! Tudo roda na thread do motor, dentro do tratamento de mensagens da janela invisível dele;
 //! só a consulta ao GitHub vai para outra thread e volta por mensagem.
@@ -31,12 +32,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{BOOL, HSTRING, PCWSTR, w};
 
 use crate::skinhost::{append, separator, theme_menus};
-use crate::{carousel, log, monitors, watch};
+use crate::{carousel, log, monitors, toast, watch};
 
 /// WM_APP + 48: aviso do ícone (clique, balão).
 pub const MSG_TRAY: u32 = 0x8000 + 48;
-/// WM_APP + 49: a consulta ao GitHub terminou.
-pub const MSG_UPDATE_CHECKED: u32 = 0x8000 + 49;
+/// WM_APP + 49: há versão nova e só resta o balão para avisar.
+pub const MSG_UPDATE_BALLOON: u32 = 0x8000 + 49;
 /// WM_USER + 5: clicaram no balão.
 const NIN_BALLOONUSERCLICK: u32 = 0x0400 + 5;
 const ICON_ID: u32 = 1;
@@ -131,8 +132,8 @@ pub fn handle(msg: u32, lparam: LPARAM) -> bool {
         }
         return true;
     }
-    if msg == MSG_UPDATE_CHECKED {
-        announce_update();
+    if msg == MSG_UPDATE_BALLOON {
+        show_balloon();
         return true;
     }
     let taskbar = TASKBAR_CREATED.load(Ordering::SeqCst);
@@ -251,7 +252,7 @@ fn greyed(icon: HICON) -> Option<HICON> {
     }
 }
 
-/// Consulta o GitHub (em outra thread) e avisa o motor pela janela invisível.
+/// Consulta o GitHub e avisa se houver versão nova. Roda fora da thread do motor.
 fn check_for_update() {
     let config = kage_core::Config::load_from(&kage_core::config_path()).unwrap_or_default();
     if !config.general.check_updates {
@@ -265,38 +266,60 @@ fn check_for_update() {
             *LATEST.lock().unwrap_or_else(|e| e.into_inner()) = release.version;
             AVAILABLE
         }
-        Ok(_) => UP_TO_DATE,
+        Ok(_) => {
+            toast::clear();
+            UP_TO_DATE
+        }
         Err(e) => {
             log(&format!("Atualização: não deu para procurar ({e})"));
             FAILED
         }
     };
     UPDATE.store(state, Ordering::SeqCst);
-    unsafe {
-        let _ = PostMessageW(Some(owner()), MSG_UPDATE_CHECKED, WPARAM(0), LPARAM(0));
+    if state == AVAILABLE {
+        announce_update(&config.general, &current);
     }
 }
 
-/// Versão nova achada: balão uma vez por versão (com o ícone à vista).
-fn announce_update() {
-    if UPDATE.load(Ordering::SeqCst) != AVAILABLE {
-        return;
-    }
+/// Avisa da versão nova, uma vez por versão enquanto o motor estiver aberto.
+fn announce_update(general: &kage_core::General, current: &str) {
     let version = LATEST.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut announced = ANNOUNCED.lock().unwrap_or_else(|e| e.into_inner());
-    if *announced == version {
+    if *announced == version || !general.may_announce(&version, kage_core::unix_now()) {
         return;
     }
     log(&format!("Atualização: versão {version} disponível"));
-    if SHOWN.load(Ordering::SeqCst) {
-        notify(NIM_MODIFY, |data| {
-            data.uFlags |= NIF_INFO;
-            data.dwInfoFlags = NIIF_INFO;
-            copy_text(&mut data.szInfoTitle, &format!("Kage {version} disponível"));
-            copy_text(&mut data.szInfo, "Clique para ver o que muda e atualizar.");
-        });
+    if let Some(ui) = ui_window().filter(|ui| !unsafe { IsIconic(*ui) }.as_bool()) {
+        ask_window(ui, UiCommand::NewVersion);
+    } else if let Err(e) = toast::show_update(&version, current) {
+        log(&format!("Atualização: o Windows não mostrou a notificação ({e})"));
+        unsafe {
+            let _ = PostMessageW(Some(owner()), MSG_UPDATE_BALLOON, WPARAM(0), LPARAM(0));
+        }
     }
     *announced = version;
+}
+
+/// Balão do ícone, quando a notificação do Windows não saiu.
+fn show_balloon() {
+    if !SHOWN.load(Ordering::SeqCst) {
+        return;
+    }
+    let version = LATEST.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    notify(NIM_MODIFY, |data| {
+        data.uFlags |= NIF_INFO;
+        data.dwInfoFlags = NIIF_INFO;
+        copy_text(&mut data.szInfoTitle, &format!("Kage {version} disponível"));
+        copy_text(&mut data.szInfo, "Clique para ver o que muda e atualizar.");
+    });
+}
+
+/// Manda um pedido à janela aberta do Kage.
+fn ask_window(ui: HWND, command: UiCommand) {
+    unsafe {
+        let message = RegisterWindowMessageW(&HSTRING::from(kage_core::UI_COMMAND_MESSAGE));
+        let _ = PostMessageW(Some(ui), message, WPARAM(command as usize), LPARAM(0));
+    }
 }
 
 fn update_item() -> (MENU_ITEM_FLAGS, String) {
@@ -434,10 +457,9 @@ pub fn open_ui(command: UiCommand) {
                 let _ = ShowWindow(ui, SW_RESTORE);
             }
             let _ = SetForegroundWindow(ui);
-            if command != UiCommand::Show {
-                let message = RegisterWindowMessageW(&HSTRING::from(kage_core::UI_COMMAND_MESSAGE));
-                let _ = PostMessageW(Some(ui), message, WPARAM(command as usize), LPARAM(0));
-            }
+        }
+        if command != UiCommand::Show {
+            ask_window(ui, command);
         }
         return;
     }

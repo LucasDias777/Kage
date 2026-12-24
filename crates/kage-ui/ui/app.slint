@@ -11,6 +11,7 @@ import {
 import { WindowCard } from "window-card.slint";
 import { AddDialog } from "add-dialog.slint";
 import { CarouselDialog } from "carousel-dialog.slint";
+import { UpdateCard } from "update-card.slint";
 import { UseDialog, SkinScreensDialog, MonitorsDialog } from "screens.slint";
 
 export { Theme, WallpaperItem, MonitorItem, SkinCard, NavCount, BackdropItem, AppRuleItem, ReleaseNote, WindowSpot, Pointer, Search, AddItem, PackSkin, CarouselItem }
@@ -590,7 +591,11 @@ export component App inherits Window {
     in property <int> viewed-run;
     callback preview-skin(string);
     callback close-skin-preview();
-    changed dialog => { if root.dialog != 12 { root.close-skin-preview(); } }
+    changed dialog => {
+        if root.dialog != 12 { root.close-skin-preview(); }
+        // Atualizações e Novidades já dizem o que o cartão diz.
+        if (root.dialog == 10 || root.dialog == 11) && root.update-state != 4 && root.update-state != 5 { root.update-card = 0; }
+    }
     callback open-skin-settings(string);
     callback skin-action(string, string);
     callback toggle-skin-screen(int);
@@ -616,6 +621,12 @@ export component App inherits Window {
     in property <string> update-notes;
     in property <float> update-progress;
     in property <string> update-detail;
+    // Andamento curto, no cartão: "Baixando · 40%".
+    in property <string> update-step;
+    // Cartão no canto: 0 nenhum, 1 versão nova e a instalação dela, 2 acabou de atualizar.
+    in-out property <int> update-card;
+    in property <[string]> update-changes;
+    callback update-later();
     in-out property <bool> check-updates: true;
     in-out property <bool> tray-icon: true;
     callback set-tray-icon(bool);
@@ -2620,9 +2631,28 @@ export component App inherits Window {
                 }
             }
 
+            // Cartão de atualização. Espera qualquer diálogo fechar.
+            if root.update-card != 0 && root.dialog == 0: UpdateCard {
+                x: parent.width - self.width - 24px;
+                y: parent.height - self.height - 24px;
+                updated: root.update-card == 2;
+                state: root.update-state;
+                version: root.update-version;
+                current: root.version;
+                step: root.update-step;
+                detail: root.update-detail;
+                progress: root.update-progress;
+                changes: root.update-changes;
+                install => { root.apply-update(); }
+                later => { root.update-later(); }
+                news => { root.dialog = 11; }
+                close => { root.update-card = 0; }
+            }
+
             // Aviso rápido depois de cada ação
             if root.toast != "": Rectangle {
-                x: parent.width - self.width - 24px;
+                // Com o cartão de atualização no canto, fica ao lado dele.
+                x: Math.max(24px, parent.width - self.width - (root.update-card != 0 && root.dialog == 0 ? 380px : 24px));
                 y: parent.height - self.height - 24px;
                 // Aviso comprido não passa da janela: corta com reticências.
                 width: Math.min(toast-row.preferred-width + 32px, parent.width - 48px);
