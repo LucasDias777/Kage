@@ -453,7 +453,114 @@ pub fn local_datetime() -> DateTime {
     }
 }
 
-/// Modo de conferência: desenha a skin sobre um fundo escuro e salva em PNG.
+/// Traz a imagem da placa de vídeo para a memória: BGRA, sem sobra no fim das linhas.
+fn read_back(gpu: &Gpu, target: &ID2D1Bitmap1, size: D2D_SIZE_U) -> Result<Vec<u8>> {
+    let stride = size.width as usize * 4;
+    let mut pixels = vec![0u8; stride * size.height as usize];
+    unsafe {
+        let readable = gpu.d2d.CreateBitmap(
+            size,
+            None,
+            0,
+            &bitmap_props(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW),
+        )?;
+        readable.CopyFromBitmap(None, target, None)?;
+        let mapped = readable.Map(D2D1_MAP_OPTIONS_READ)?;
+        for row in 0..size.height as usize {
+            let src = std::slice::from_raw_parts(mapped.bits.add(row * mapped.pitch as usize), stride);
+            pixels[row * stride..(row + 1) * stride].copy_from_slice(src);
+        }
+        readable.Unmap()?;
+    }
+    Ok(pixels)
+}
+
+/// Alfa a partir do qual um ponto conta como visível: muita skin pinta a janela inteira com um
+/// fundo quase transparente só para pegar o clique.
+const VISIBLE_ALPHA: u8 = 12;
+
+/// Parte da imagem em que se vê alguma coisa: esquerda, cima, direita e baixo.
+fn visible_area(pixels: &[u8], width: usize) -> Option<[usize; 4]> {
+    let mut area: Option<[usize; 4]> = None;
+    for (i, _) in pixels.as_chunks::<4>().0.iter().enumerate().filter(|(_, p)| p[3] >= VISIBLE_ALPHA) {
+        let (x, y) = (i % width, i / width);
+        area = Some(join([x, y, x + 1, y + 1], area));
+    }
+    area
+}
+
+fn join(a: [usize; 4], b: Option<[usize; 4]>) -> [usize; 4] {
+    let Some(b) = b else { return a };
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
+fn crop(pixels: &[u8], width: usize, area: [usize; 4]) -> Vec<u8> {
+    let [left, top, right, bottom] = area;
+    (top..bottom).flat_map(|y| &pixels[(y * width + left) * 4..(y * width + right) * 4]).copied().collect()
+}
+
+/// Desenha a skin em memória, no ritmo dela, e entrega cada imagem nova: largura, altura e os
+/// pixels RGBA com o alfa já multiplicado. Vai até `show` devolver `false`. A sobra vazia em volta
+/// fica de fora, para a skin aparecer no meio da visualização.
+pub fn preview(gpu: &Gpu, skin: &mut Skin, mut show: impl FnMut(u32, u32, &[u8]) -> bool) -> Result<()> {
+    let text = TextEngine::new()?;
+    let mut images = ImageCache::default();
+    let system = crate::sysinfo::WinSystem::default();
+    system.prime();
+    let mut last: Option<Frame> = None;
+    // Só cresce: um texto que encurta não faz a skin andar de lado.
+    let mut area: Option<[usize; 4]> = None;
+    loop {
+        let frame = skin.update(&local_datetime(), &Measurer { text: &text, gpu }, &system);
+        if last.as_ref() != Some(&frame) {
+            let size = D2D_SIZE_U { width: frame.width.ceil().max(1.0) as u32, height: frame.height.ceil().max(1.0) as u32 };
+            let target = unsafe { gpu.d2d.CreateBitmap(size, None, 0, &bitmap_props(D2D1_BITMAP_OPTIONS_TARGET))? };
+            paint(&text, gpu, &target, &frame, &mut images, (0.0, 0.0), None, None)?;
+            let mut pixels = read_back(gpu, &target, size)?;
+            pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
+            let (width, height) = (size.width as usize, size.height as usize);
+            area = visible_area(&pixels, width).map(|seen| join(seen, area)).or(area);
+            // A janela da skin pode ter encolhido desde a última imagem.
+            let [left, top, right, bottom] = area.unwrap_or([0, 0, width, height]);
+            let part = [left.min(width - 1), top.min(height - 1), right.min(width), bottom.min(height)];
+            if !show((part[2] - part[0]) as u32, (part[3] - part[1]) as u32, &crop(&pixels, width, part)) {
+                return Ok(());
+            }
+            last = Some(frame);
+        }
+        // Update=-1 no .ini: a skin só se desenha uma vez.
+        std::thread::sleep(Duration::from_millis(skin.update_ms.unwrap_or(60_000).max(100)));
+    }
+}
+
+/// O Direct2D devolve a cor já multiplicada pela transparência; o PNG guarda a cor pura.
+fn straight_alpha(pixels: &mut [u8]) {
+    for p in pixels.as_chunks_mut::<4>().0 {
+        let alpha = p[3] as u32;
+        if alpha != 0 && alpha != 255 {
+            for c in &mut p[..3] {
+                *c = ((*c as u32 * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+}
+
+/// Só o que se vê da skin, com a mesma margem em volta: imagem, largura e altura. Muita skin nasce
+/// deslocada na própria janela (o dia da semana do Relógio muda de largura), e a prévia saía torta.
+fn centered(pixels: &[u8], width: usize, margin: usize) -> (Vec<u8>, usize, usize) {
+    let area = visible_area(pixels, width).unwrap_or([0, 0, width, pixels.len() / 4 / width.max(1)]);
+    let (w, h) = (area[2] - area[0], area[3] - area[1]);
+    let part = crop(pixels, width, area);
+    let (full_w, full_h) = (w + margin * 2, h + margin * 2);
+    let mut framed = vec![0u8; full_w * full_h * 4];
+    for (y, line) in part.chunks_exact((w * 4).max(1)).enumerate() {
+        let start = ((y + margin) * full_w + margin) * 4;
+        framed[start..start + line.len()].copy_from_slice(line);
+    }
+    (framed, full_w, full_h)
+}
+
+/// Desenha a skin uma vez e salva em PNG, com fundo transparente e ela no meio.
 pub fn render_to_png(gpu: &Gpu, skin: &mut Skin, out: &Path) -> Result<(u32, u32)> {
     let text = TextEngine::new()?;
     let mut images = ImageCache::default();
@@ -462,28 +569,19 @@ pub fn render_to_png(gpu: &Gpu, skin: &mut Skin, out: &Path) -> Result<(u32, u32
     system.prime();
     std::thread::sleep(Duration::from_millis(500));
     let frame = skin.update(&local_datetime(), &Measurer { text: &text, gpu }, &system);
+    // Folga para o que passa um pouco da janela da skin; a margem da imagem é posta depois.
     const MARGIN: f32 = 24.0;
     let size = D2D_SIZE_U { width: (frame.width + MARGIN * 2.0) as u32, height: (frame.height + MARGIN * 2.0) as u32 };
     unsafe {
         let target = gpu.d2d.CreateBitmap(size, None, 0, &bitmap_props(D2D1_BITMAP_OPTIONS_TARGET))?;
-        let backdrop = Color { r: 28, g: 30, b: 38, a: 255 };
-        paint(&text, gpu, &target, &frame, &mut images, (MARGIN, MARGIN), Some(backdrop), None)?;
+        // Fundo transparente: a janela do Kage põe a prévia no card e também sobre o wallpaper.
+        paint(&text, gpu, &target, &frame, &mut images, (MARGIN, MARGIN), None, None)?;
 
-        let readable = gpu.d2d.CreateBitmap(
-            size,
-            None,
-            0,
-            &bitmap_props(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW),
-        )?;
-        readable.CopyFromBitmap(None, &target, None)?;
-        let mapped = readable.Map(D2D1_MAP_OPTIONS_READ)?;
+        let mut pixels = read_back(gpu, &target, size)?;
+        straight_alpha(&mut pixels);
+        let (pixels, width, height) = centered(&pixels, size.width as usize, MARGIN as usize);
+        let size = D2D_SIZE_U { width: width as u32, height: height as u32 };
         let stride = size.width as usize * 4;
-        let mut pixels = vec![0u8; stride * size.height as usize];
-        for row in 0..size.height as usize {
-            let src = std::slice::from_raw_parts(mapped.bits.add(row * mapped.pitch as usize), stride);
-            pixels[row * stride..(row + 1) * stride].copy_from_slice(src);
-        }
-        readable.Unmap()?;
 
         let stream = gpu.wic.CreateStream()?;
         stream.InitializeFromFilename(&HSTRING::from(out.as_os_str()), GENERIC_WRITE.0)?;
@@ -501,11 +599,11 @@ pub fn render_to_png(gpu: &Gpu, skin: &mut Skin, out: &Path) -> Result<(u32, u32
         frame_encode.WriteSource(&source, std::ptr::null())?;
         frame_encode.Commit()?;
         encoder.Commit()?;
+        for warning in &skin.warnings {
+            eprintln!("Aviso: {warning}");
+        }
+        Ok((size.width, size.height))
     }
-    for warning in &skin.warnings {
-        eprintln!("Aviso: {warning}");
-    }
-    Ok((size.width, size.height))
 }
 
 #[cfg(test)]
@@ -519,6 +617,34 @@ mod tests {
         // A Mond: ~600 x 120 px no monitor principal.
         assert_eq!(place_skin(Placement::Centered { area: MAIN, height: 0.5 }, (600.0, 120.0)), (980.0, 660.0));
         assert_eq!(place_skin(Placement::Centered { area: MAIN, height: 0.25 }, (600.0, 120.0)), (980.0, 300.0));
+    }
+
+    #[test]
+    fn card_preview_is_centered_whatever_the_drawing() {
+        // 6 x 3 com o desenho encostado à direita.
+        let mut pixels = vec![0u8; 6 * 3 * 4];
+        for (x, y) in [(4, 1), (5, 1)] {
+            pixels[(y * 6 + x) * 4 + 3] = 255;
+        }
+        let (framed, w, h) = centered(&pixels, 6, 2);
+        assert_eq!((w, h, framed.len()), (6, 5, 6 * 5 * 4));
+        assert_eq!(visible_area(&framed, w), Some([2, 2, 4, 3]), "mesma sobra dos quatro lados");
+        let (empty, w, h) = centered(&[0u8; 3 * 2 * 4], 3, 1);
+        assert_eq!((w, h, empty.len()), (5, 4, 5 * 4 * 4), "skin que não desenha nada não quebra");
+    }
+
+    #[test]
+    fn preview_leaves_out_the_empty_border() {
+        // 5 x 4 com fundo quase transparente e dois pontos visíveis.
+        let mut pixels = [0u8, 0, 0, 1].repeat(20);
+        pixels[(5 + 2) * 4 + 3] = 255;
+        pixels[(2 * 5 + 3) * 4..(2 * 5 + 4) * 4].copy_from_slice(&[9, 8, 7, 200]);
+        let area = visible_area(&pixels, 5).unwrap();
+        assert_eq!(area, [2, 1, 4, 3]);
+        let cut = crop(&pixels, 5, area);
+        assert_eq!((cut.len(), &cut[12..]), (16, &[9u8, 8, 7, 200][..]));
+        assert_eq!(join([2, 1, 4, 3], Some([0, 2, 3, 4])), [0, 1, 4, 4]);
+        assert_eq!(visible_area(&[0u8, 0, 0, 1].repeat(20), 5), None);
     }
 
     #[test]

@@ -53,6 +53,10 @@ pub fn place(media: (u32, u32), canvas: RECT, mode: FitMode) -> Placement {
         }
         // Ajustar: mídia inteira visível, com faixas pretas.
         FitMode::Fit => {
+            let sliver = (canvas_w - canvas_h * media_aspect).abs().min((canvas_h - canvas_w / media_aspect).abs());
+            if sliver < 2.0 {
+                return place(media, canvas, FitMode::Fill);
+            }
             let mut target = canvas;
             if media_aspect > canvas_aspect {
                 let height = (canvas_w / media_aspect).round() as i32;
@@ -99,6 +103,49 @@ pub fn clip(placement: &Placement, monitor: RECT) -> Option<Placement> {
             bottom: bottom - monitor.top,
         },
     })
+}
+
+/// Quadro intermediário de um vídeo, para quando ele não pode ir direto do Media Engine para a tela.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    /// Tamanho pedido ao Media Engine.
+    pub size: (u32, u32),
+    /// Pedaço dele que vai para o destino do encaixe.
+    pub part: RECT,
+    /// Verdadeiro quando o vídeo pode ir direto para a tela, sem este quadro.
+    pub direct: bool,
+}
+
+/// O Media Engine nunca deforma: ele guarda a proporção e completa com preto. No Esticar isso
+/// deixava faixas, então o quadro sai inteiro e o Direct2D o estica. No Preencher, o recorte
+/// arredondado para pixels do vídeo deixava uma linha preta na borda: o quadro sai com uma folga
+/// em volta, que fica fora da tela.
+pub fn frame(placement: &Placement, media: (u32, u32)) -> Frame {
+    let (s, t) = (placement.source, placement.target);
+    let part_w = (s.right - s.left) as f64 * media.0 as f64;
+    let part_h = (s.bottom - s.top) as f64 * media.1 as f64;
+    let (target_w, target_h) = (t.right - t.left, t.bottom - t.top);
+    let scale = (target_w as f64 / part_w.max(1.0)).max(target_h as f64 / part_h.max(1.0));
+    let whole = |w: i32, h: i32, direct| Frame {
+        size: (w as u32, h as u32),
+        part: RECT { left: 0, top: 0, right: w, bottom: h },
+        direct,
+    };
+    if part_w * scale - target_w as f64 >= 1.0 || part_h * scale - target_h as f64 >= 1.0 {
+        // Mais pixels do que o vídeo tem não melhoram nada e custam memória.
+        let scale = scale.min(1.0);
+        return whole((part_w * scale).round().max(1.0) as i32, (part_h * scale).round().max(1.0) as i32, false);
+    }
+    if s == NormRect::FULL {
+        return whole(target_w, target_h, true);
+    }
+    // Um pixel do vídeo, já no tamanho da tela, mais um de arredondamento.
+    let slack = scale.ceil() as i32 + 1;
+    Frame {
+        size: ((target_w + 2 * slack) as u32, (target_h + 2 * slack) as u32),
+        part: RECT { left: slack, top: slack, right: slack + target_w, bottom: slack + target_h },
+        direct: false,
+    }
 }
 
 /// Menor retângulo que contém todos os monitores (a tela virtual do Span).
@@ -172,6 +219,54 @@ mod tests {
         assert!(a.source.left.abs() < EPS && (b.source.right - 1.0).abs() < EPS);
         // O monitor menor mostra só a faixa de cima do canvas.
         assert!(a.source.bottom < b.source.bottom);
+    }
+
+    #[test]
+    fn video_goes_straight_to_the_screen_only_when_the_shape_matches() {
+        let full_hd = rect(0, 0, 1920, 1080);
+        for media in [(3840, 2160), (4096, 2304), (1280, 720)] {
+            for mode in [FitMode::Fill, FitMode::Fit, FitMode::Stretch] {
+                let f = frame(&place(media, full_hd, mode), media);
+                assert!(f.direct, "mesma proporção: nenhum passo a mais ({media:?}, {mode:?})");
+            }
+        }
+        // Ajustar não recorta nem deforma: vai direto, no retângulo entre as faixas.
+        assert!(frame(&place((3840, 2160), rect(0, 0, 1920, 1200), FitMode::Fit), (3840, 2160)).direct);
+
+        // Preencher com recorte: folga em volta e o miolo do tamanho exato da tela.
+        let f = frame(&place((1920, 1080), rect(0, 0, 1080, 1920), FitMode::Fill), (1920, 1080));
+        assert!(!f.direct);
+        assert_eq!((f.part.right - f.part.left, f.part.bottom - f.part.top), (1080, 1920));
+        assert_eq!(f.size, (1080 + 2 * f.part.left as u32, 1920 + 2 * f.part.top as u32));
+        assert!(f.part.left >= 2);
+    }
+
+    #[test]
+    fn stretching_keeps_the_whole_frame_in_its_own_shape() {
+        for media in [(3840u32, 2160u32), (4096, 2304), (1920, 1080), (1280, 720), (1080, 1920)] {
+            for (w, h) in [(1920, 1200), (3440, 1440), (1080, 1920), (1280, 1024)] {
+                let p = place(media, rect(0, 0, w, h), FitMode::Stretch);
+                assert_eq!(p.target, rect(0, 0, w, h), "esticado, cobre a tela toda");
+                let f = frame(&p, media);
+                if media.0 as i32 * h == media.1 as i32 * w {
+                    assert!(f.direct);
+                    continue;
+                }
+                assert!(!f.direct);
+                assert_eq!(f.part, rect(0, 0, f.size.0 as i32, f.size.1 as i32));
+                assert!(f.size.0 <= media.0 && f.size.1 <= media.1, "nunca maior que o vídeo");
+                let (before, after) = (media.0 as f64 / media.1 as f64, f.size.0 as f64 / f.size.1 as f64);
+                assert!((before / after - 1.0).abs() < 0.002, "o quadro guarda a proporção do vídeo");
+            }
+        }
+    }
+
+    #[test]
+    fn fit_ignores_a_sliver_from_rounding() {
+        // 1366x768 não é 16:9 exato: sobraria uma linha preta de 1 pixel.
+        let screen = rect(0, 0, 1366, 768);
+        assert_eq!(place((1920, 1080), screen, FitMode::Fit).target, screen);
+        assert_ne!(place((1920, 1080), rect(0, 0, 1360, 768), FitMode::Fill).source, NormRect::FULL);
     }
 
     #[test]

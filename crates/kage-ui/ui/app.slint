@@ -2,14 +2,18 @@
 // A lógica fica em src/main.rs.
 
 import { Palette } from "std-widgets.slint";
-import { Theme, WallpaperItem, MonitorItem, SkinCard, NavCount, BackdropItem, AppRuleItem, ReleaseNote } from "theme.slint";
+import { Theme, WallpaperItem, MonitorItem, SkinCard, NavCount, BackdropItem, AppRuleItem, ReleaseNote, WindowSpot, Pointer, Search, AddItem, PackSkin, CarouselItem } from "theme.slint";
 import {
-    Icon, IconButton, CaptionButton, TopTab, TextBox, MenuEntry, MenuSeparator, Flyout, DropDown, ToggleSwitch, Check,
-    RangeSlider, PausePlay, Segmented, PrimaryButton, SecondaryButton, SoonBadge, SectionHeader, SettingsCard,
-    ChevronButton, NavItem, CardButton, Badge, MonitorMap, DashedBox, ActionRow, Dialog,
+    Icon, IconButton, CaptionButton, TabRow, TopTab, TextBox, MenuEntry, MenuSeparator, Flyout, DropDown, ToggleSwitch, Check,
+    RangeSlider, PausePlay, Segmented, PrimaryButton, SecondaryButton, TextButton, SoonBadge, SectionHeader, SettingsSection, SettingsCard,
+    ChevronButton, NavList, NavItem, CardButton, Badge, EmptyState, Dialog,
 } from "controls.slint";
+import { WindowCard } from "window-card.slint";
+import { AddDialog } from "add-dialog.slint";
+import { CarouselDialog } from "carousel-dialog.slint";
+import { UseDialog, SkinScreensDialog, MonitorsDialog } from "screens.slint";
 
-export { Theme, WallpaperItem, MonitorItem, SkinCard, NavCount, BackdropItem, AppRuleItem, ReleaseNote }
+export { Theme, WallpaperItem, MonitorItem, SkinCard, NavCount, BackdropItem, AppRuleItem, ReleaseNote, WindowSpot, Pointer, Search, AddItem, PackSkin, CarouselItem }
 
 component WallpaperCard inherits Rectangle {
     in property <WallpaperItem> item;
@@ -20,6 +24,7 @@ component WallpaperCard inherits Rectangle {
     callback reveal();
     callback share();
     callback remove();
+    callback trash();
     callback edit();
     accessible-role: button;
     accessible-label: "Aplicar " + item.title;
@@ -81,7 +86,7 @@ component WallpaperCard inherits Rectangle {
         x: parent.width - 250px;
         y: 152px - 4px;
         width: 250px;
-        height: 8 * 36px + 9 * 2px + 1px + 8px;
+        height: 9 * 36px + 10 * 2px + 1px + 8px;
         Flyout { }
         VerticalLayout {
             padding: 4px;
@@ -118,10 +123,15 @@ component WallpaperCard inherits Rectangle {
             }
             MenuSeparator { }
             MenuEntry {
-                icon: @image-url("icons/trash.svg");
-                text: "Excluir da biblioteca";
-                danger: true;
+                icon: @image-url("icons/folder-output.svg");
+                text: "Remover da biblioteca";
                 clicked => { menu.close(); root.remove(); }
+            }
+            MenuEntry {
+                icon: @image-url("icons/trash.svg");
+                text: "Mover para a Lixeira";
+                danger: true;
+                clicked => { menu.close(); root.trash(); }
             }
             MenuEntry {
                 icon: @image-url("icons/pencil.svg");
@@ -135,6 +145,7 @@ component WallpaperCard inherits Rectangle {
 component SkinCardView inherits Rectangle {
     in property <SkinCard> item;
     callback open();
+    callback view();
     callback settings();
     callback edit();
     callback folder();
@@ -216,7 +227,7 @@ component SkinCardView inherits Rectangle {
         x: parent.width - 250px;
         y: 152px - 4px;
         width: 250px;
-        height: 7 * 36px + 8 * 2px + 1px + 8px;
+        height: 8 * 36px + 9 * 2px + 1px + 8px;
         Flyout { }
         VerticalLayout {
             padding: 4px;
@@ -225,6 +236,11 @@ component SkinCardView inherits Rectangle {
                 icon: @image-url("icons/monitor.svg");
                 text: "Escolher telas";
                 clicked => { menu.close(); root.open(); }
+            }
+            MenuEntry {
+                icon: @image-url("icons/eye.svg");
+                text: "Visualização da skin";
+                clicked => { menu.close(); root.view(); }
             }
             MenuEntry {
                 icon: @image-url("icons/settings.svg");
@@ -325,8 +341,14 @@ component BackdropRow inherits Rectangle {
 export component App inherits Window {
     title: "Kage";
     icon: @image-url("../../../assets/brand/kage-icon-256.png");
-    preferred-width: 1400px;
-    preferred-height: 900px;
+    // Tamanho original: o da primeira vez e o do "Voltar ao padrão". Na largura cabem 4 cards por
+    // fileira sem sobra: 249 do menu, 64 de margens, 4 de 270 com 16 entre eles e 3 de folga.
+    out property <length> default-width: 1444px;
+    out property <length> default-height: 900px;
+    property <string> default-size: Math.round(root.default-width / 1px) + " × " + Math.round(root.default-height / 1px);
+    property <string> window-size: Math.round(root.width / 1px) + " × " + Math.round(root.height / 1px);
+    preferred-width: root.default-width;
+    preferred-height: root.default-height;
     min-width: 1040px;
     min-height: 660px;
     background: Theme.solid;
@@ -338,10 +360,24 @@ export component App inherits Window {
     in property <bool> is-maximized;
     in property <string> version;
     in-out property <string> search-text;
-    // "Ver tudo" da biblioteca: volta a "Todos os wallpapers" e limpa a busca.
-    function show-all() {
+    in-out property <string> skin-search-text;
+    callback skin-search-changed(string);
+    // A busca das configurações vale para a aba aberta: outra aba começa inteira.
+    property <[string]> settings-tabs: ["Geral", "Desempenho", "Plano de Fundo", "Protetor de Tela", "Sistema"];
+    property <string> settings-place: root.settings-open ? root.settings-tab : "";
+    changed settings-place => { Search.settings = ""; }
+    function clear-search() {
         root.search-text = "";
         root.search-changed("");
+    }
+    function show-all-skins() {
+        root.skin-search-text = "";
+        root.skin-search-changed("");
+        root.set-skin-filter(0);
+    }
+    // "Ver tudo" da biblioteca: volta a "Todos os wallpapers" e limpa a busca.
+    function show-all() {
+        root.clear-search();
         root.set-filter(0);
     }
     callback open-color-settings();
@@ -369,6 +405,61 @@ export component App inherits Window {
     in-out property <bool> settings-open: false;
     in-out property <int> settings-tab: 0;
     in-out property <int> dialog: 0;
+
+    // Adicionar (0 wallpapers, 1 skins; o passo está em add-dialog.slint)
+    in-out property <int> add-kind: 0;
+    in-out property <int> add-step: 0;
+    in property <bool> add-busy;
+    in property <[AddItem]> add-items;
+    in property <string> pack-name;
+    in property <string> pack-note;
+    in property <[PackSkin]> pack-skins;
+    in property <int> pack-picked;
+    callback add-pack();
+    callback add-pack-folder();
+    callback rename-added(int, string);
+    callback use-added(int);
+    callback toggle-pack-skin(int);
+    callback install-pack();
+    callback use-pack-skin(int);
+    callback add-again();
+    // Abre o modal do começo, na aba em que a pessoa está.
+    function open-add() {
+        if !(root.add-step == 2 && root.add-kind == 0) {
+            root.add-again();
+            root.add-kind = root.tab;
+        }
+        root.dialog = 1;
+    }
+
+    // Carrossel
+    in-out property <bool> carousel-on;
+    in property <string> carousel-note;
+    in property <[string]> carousel-times;
+    in-out property <int> carousel-time;
+    in-out property <int> carousel-order;
+    in-out property <int> carousel-which;
+    in property <[CarouselItem]> carousel-items;
+    in property <int> carousel-picked;
+    callback set-carousel-on(bool);
+    callback set-carousel-time(int);
+    callback set-carousel-order(int);
+    callback set-carousel-which(int);
+    callback toggle-carousel-item(int);
+    callback next-in-carousel();
+
+    // Usar um wallpaper
+    in property <image> pending-thumb;
+    in-out property <int> use-mode;
+    in-out property <int> use-monitor;
+    callback close-use();
+    callback swap-wallpaper();
+    callback clear-monitor();
+    // Disposição (0 Tela, 1 Span, 2 Duplicar) e modo das telas de escolha (0 um, 1 repetir, 2
+    // atravessar): a mesma troca serve nos dois sentidos.
+    pure function mode-of(value: int) -> int {
+        return value == 1 ? 2 : value == 2 ? 1 : 0;
+    }
     in-out property <bool> rules-expanded: false;
     in-out property <bool> folder-expanded: false;
 
@@ -465,6 +556,8 @@ export component App inherits Window {
     callback apply-to-all(int);
     callback set-ask-monitor(bool);
     callback remove-wallpaper(string);
+    callback trash-wallpaper(string);
+    callback files-done();
     callback reveal-wallpaper(string);
     callback about-wallpaper(string);
     callback preview-wallpaper(string);
@@ -481,7 +574,6 @@ export component App inherits Window {
     callback select-monitor(int);
     callback set-arrangement(int);
     callback set-fit(int);
-    callback clear-wallpapers();
     callback set-rule(string, int);
     callback set-release(int);
     callback add-app-rule(string, int);
@@ -489,6 +581,16 @@ export component App inherits Window {
     callback toggle-skins(bool);
     callback set-skin-filter(int);
     callback open-skin(string);
+    // Visualização da skin: o motor desenha e a janela mostra, no diálogo 12.
+    in property <string> viewed-skin;
+    in property <string> viewed-name;
+    in property <image> viewed-image;
+    // 0 desenhando a primeira imagem, 1 mostrando, 2 o motor não conseguiu.
+    in property <int> viewed-state;
+    in property <int> viewed-run;
+    callback preview-skin(string);
+    callback close-skin-preview();
+    changed dialog => { if root.dialog != 12 { root.close-skin-preview(); } }
     callback open-skin-settings(string);
     callback skin-action(string, string);
     callback toggle-skin-screen(int);
@@ -517,6 +619,12 @@ export component App inherits Window {
     in-out property <bool> check-updates: true;
     in-out property <bool> tray-icon: true;
     callback set-tray-icon(bool);
+    // 0 = abrir onde ficou, 1 = no meio da tela.
+    in-out property <int> window-opening;
+    in property <WindowSpot> window-spot;
+    callback set-window-opening(int);
+    callback center-window();
+    callback reset-window();
     in property <[ReleaseNote]> release-notes;
     callback check-update();
     callback apply-update();
@@ -588,6 +696,26 @@ export component App inherits Window {
                 text <=> root.search-text;
                 edited(text) => { root.search-changed(text); }
             }
+            if !root.settings-open && root.tab == 1: TextBox {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 340px;
+                placeholder: "Pesquisar em Minhas skins";
+                trailing-icon: @image-url("icons/search.svg");
+                text <=> root.skin-search-text;
+                edited(text) => {
+                    root.skin-detail-open = false;
+                    root.skin-search-changed(text);
+                }
+            }
+            if root.settings-open: TextBox {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 340px;
+                placeholder: "Pesquisar em " + root.settings-tabs[root.settings-tab];
+                trailing-icon: @image-url("icons/search.svg");
+                text <=> Search.settings;
+            }
         }
 
         // ---------- abas e ações ----------
@@ -599,20 +727,24 @@ export component App inherits Window {
                 padding-right: 16px;
                 padding-bottom: 4px;
                 spacing: 4px;
-                if !root.settings-open: TopTab {
-                    icon: @image-url("icons/layout-grid.svg");
-                    label: "Minha biblioteca";
-                    active: root.tab == 0;
-                    clicked => {
-                        root.tab = 0;
-                        root.skin-detail-open = false;
+                if !root.settings-open: TabRow {
+                    bar-x: root.tab == 0 ? library.x + library.word-x : skins.x + skins.word-x;
+                    bar-width: root.tab == 0 ? library.word-width : skins.word-width;
+                    library := TopTab {
+                        icon: @image-url("icons/layout-grid.svg");
+                        label: "Minha biblioteca";
+                        active: root.tab == 0;
+                        clicked => {
+                            root.tab = 0;
+                            root.skin-detail-open = false;
+                        }
                     }
-                }
-                if !root.settings-open: TopTab {
-                    icon: @image-url("icons/gauge.svg");
-                    label: "Skins";
-                    active: root.tab == 1;
-                    clicked => { root.tab = 1; }
+                    skins := TopTab {
+                        icon: @image-url("icons/gauge.svg");
+                        label: "Skins";
+                        active: root.tab == 1;
+                        clicked => { root.tab = 1; }
+                    }
                 }
                 if root.settings-open: VerticalLayout {
                     alignment: center;
@@ -623,30 +755,42 @@ export component App inherits Window {
                     }
                 }
                 if root.settings-open: Rectangle { width: 6px; }
-                if root.settings-open: TopTab {
-                    label: "Geral";
-                    active: root.settings-tab == 0;
-                    clicked => { root.settings-tab = 0; }
-                }
-                if root.settings-open: TopTab {
-                    label: "Desempenho";
-                    active: root.settings-tab == 1;
-                    clicked => { root.settings-tab = 1; }
-                }
-                if root.settings-open: TopTab {
-                    label: "Plano de Fundo";
-                    active: root.settings-tab == 2;
-                    clicked => { root.settings-tab = 2; }
-                }
-                if root.settings-open: TopTab {
-                    label: "Protetor de Tela";
-                    active: root.settings-tab == 3;
-                    clicked => { root.settings-tab = 3; }
-                }
-                if root.settings-open: TopTab {
-                    label: "Sistema";
-                    active: root.settings-tab == 4;
-                    clicked => { root.settings-tab = 4; }
+                if root.settings-open: TabRow {
+                    bar-x: root.settings-tab == 0 ? general.x + general.word-x
+                        : root.settings-tab == 1 ? performance.x + performance.word-x
+                        : root.settings-tab == 2 ? background-tab.x + background-tab.word-x
+                        : root.settings-tab == 3 ? saver.x + saver.word-x
+                        : system.x + system.word-x;
+                    bar-width: root.settings-tab == 0 ? general.word-width
+                        : root.settings-tab == 1 ? performance.word-width
+                        : root.settings-tab == 2 ? background-tab.word-width
+                        : root.settings-tab == 3 ? saver.word-width
+                        : system.word-width;
+                    general := TopTab {
+                        label: root.settings-tabs[0];
+                        active: root.settings-tab == 0;
+                        clicked => { root.settings-tab = 0; }
+                    }
+                    performance := TopTab {
+                        label: root.settings-tabs[1];
+                        active: root.settings-tab == 1;
+                        clicked => { root.settings-tab = 1; }
+                    }
+                    background-tab := TopTab {
+                        label: root.settings-tabs[2];
+                        active: root.settings-tab == 2;
+                        clicked => { root.settings-tab = 2; }
+                    }
+                    saver := TopTab {
+                        label: root.settings-tabs[3];
+                        active: root.settings-tab == 3;
+                        clicked => { root.settings-tab = 3; }
+                    }
+                    system := TopTab {
+                        label: root.settings-tabs[4];
+                        active: root.settings-tab == 4;
+                        clicked => { root.settings-tab = 4; }
+                    }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 if !root.settings-open: VerticalLayout {
@@ -657,7 +801,7 @@ export component App inherits Window {
                             icon: @image-url("icons/plus.svg");
                             tip: "Adicionar";
                             active: root.dialog == 1;
-                            clicked => { root.dialog = 1; }
+                            clicked => { root.open-add(); }
                         }
                         IconButton {
                             icon: @image-url("icons/monitor.svg");
@@ -757,33 +901,36 @@ export component App inherits Window {
                             height: 30px;
                             vertical-alignment: center;
                         }
-                        NavItem {
-                            icon: @image-url("icons/layout-grid.svg");
-                            label: "Todos os wallpapers";
-                            count: root.count-all;
-                            active: root.filter == 0;
-                            clicked => { root.set-filter(0); }
-                        }
-                        NavItem {
-                            icon: @image-url("icons/video.svg");
-                            label: "Vídeos";
-                            count: root.count-video;
-                            active: root.filter == 1;
-                            clicked => { root.set-filter(1); }
-                        }
-                        NavItem {
-                            icon: @image-url("icons/image.svg");
-                            label: "Imagens";
-                            count: root.count-image;
-                            active: root.filter == 2;
-                            clicked => { root.set-filter(2); }
-                        }
-                        NavItem {
-                            icon: @image-url("icons/image-play.svg");
-                            label: "GIFs";
-                            count: root.count-gif;
-                            active: root.filter == 3;
-                            clicked => { root.set-filter(3); }
+                        NavList {
+                            selected: root.filter;
+                            NavItem {
+                                icon: @image-url("icons/layout-grid.svg");
+                                label: "Todos os wallpapers";
+                                count: root.count-all;
+                                active: root.filter == 0;
+                                clicked => { root.set-filter(0); }
+                            }
+                            NavItem {
+                                icon: @image-url("icons/video.svg");
+                                label: "Vídeos";
+                                count: root.count-video;
+                                active: root.filter == 1;
+                                clicked => { root.set-filter(1); }
+                            }
+                            NavItem {
+                                icon: @image-url("icons/image.svg");
+                                label: "Imagens";
+                                count: root.count-image;
+                                active: root.filter == 2;
+                                clicked => { root.set-filter(2); }
+                            }
+                            NavItem {
+                                icon: @image-url("icons/image-play.svg");
+                                label: "GIFs";
+                                count: root.count-gif;
+                                active: root.filter == 3;
+                                clicked => { root.set-filter(3); }
+                            }
                         }
                         Rectangle { vertical-stretch: 1; }
                         HorizontalLayout {
@@ -854,18 +1001,27 @@ export component App inherits Window {
                             horizontal-stretch: 1;
                             overflow: elide;
                         }
-                        // Ver tudo: tira o filtro e a busca e mostra a biblioteca inteira.
-                        Text {
-                            text: "Ver tudo";
-                            color: view-all.has-hover ? Theme.accent-text : Theme.link;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                            accessible-role: button;
-                            accessible-label: "Ver todos os wallpapers";
-                            accessible-action-default => { root.show-all(); }
-                            view-all := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.show-all(); }
+                        VerticalLayout {
+                            alignment: center;
+                            padding-right: 10px;
+                            TextButton {
+                                icon: @image-url("icons/gallery-horizontal-end.svg");
+                                text: root.carousel-on ? "Carrossel ligado" : "Carrossel";
+                                lit: root.carousel-on;
+                                clicked => { root.dialog = 13; }
+                            }
+                        }
+                        // Ver tudo: tira o filtro e a busca e volta ao alto. Sempre na ponta direita, aqui e nas skins.
+                        VerticalLayout {
+                            alignment: center;
+                            TextButton {
+                                icon: @image-url("icons/layout-grid.svg");
+                                text: "Ver tudo";
+                                lit: root.filter != 0 || root.search-text != "";
+                                clicked => {
+                                    root.show-all();
+                                    library-grid.content-y = 0;
+                                }
                             }
                         }
                     }
@@ -876,30 +1032,57 @@ export component App inherits Window {
                     }
                     Rectangle { height: 20px; }
                     // Rola pela rodinha sem mostrar barra de rolagem.
-                    Flickable {
+                    // Só existem os cards das fileiras à vista: rolando, a fileira que sai por cima vira a
+                    // que entra por baixo. Mil wallpapers pesam o mesmo que uma tela cheia.
+                    library-grid := Flickable {
                         vertical-stretch: 1;
                         property <int> columns: Math.max(1, Math.floor((self.width + 16px) / 286px));
+                        property <int> first: Math.max(0, Math.floor(-self.content-y / 208px)) * self.columns;
+                        property <int> slots: (Math.ceil(self.height / 208px) + 1) * self.columns;
+                        property <length> bottom: Math.min(0px, self.height - self.content-height);
+                        property <string> shown: root.filter + "/" + root.search-text;
                         content-width: self.width;
                         content-height: Math.ceil(root.wallpapers.length / self.columns) * 208px;
-                        for item[i] in root.wallpapers: WallpaperCard {
-                            x: Math.mod(i, parent.columns) * 286px;
-                            y: Math.floor(i / parent.columns) * 208px;
-                            item: item;
-                            apply => { root.pick-wallpaper(item.id); }
-                            about => { root.about-wallpaper(item.id); }
-                            preview => { root.preview-wallpaper(item.id); }
-                            customize => { root.customize-wallpaper(item.id); }
-                            reveal => { root.reveal-wallpaper(item.id); }
-                            share => { root.share-wallpaper(item.id); }
-                            remove => { root.remove-wallpaper(item.id); }
-                            edit => { root.edit-wallpaper(item.id); }
+                        // Outro filtro ou outra busca começa do alto; com menos cards, não sobra vazio.
+                        changed shown => { self.content-y = 0; }
+                        changed bottom => { self.content-y = Math.max(self.content-y, self.bottom); }
+                        for slot in self.slots: WallpaperCard {
+                            property <int> index: slot + Math.ceil(Math.max(0, parent.first - slot) / parent.slots) * parent.slots;
+                            visible: self.index < root.wallpapers.length;
+                            x: Math.mod(self.index, parent.columns) * 286px;
+                            y: Math.floor(self.index / parent.columns) * 208px;
+                            item: root.wallpapers[self.index];
+                            apply => { root.pick-wallpaper(self.item.id); }
+                            about => { root.about-wallpaper(self.item.id); }
+                            preview => { root.preview-wallpaper(self.item.id); }
+                            customize => { root.customize-wallpaper(self.item.id); }
+                            reveal => { root.reveal-wallpaper(self.item.id); }
+                            share => { root.share-wallpaper(self.item.id); }
+                            remove => { root.remove-wallpaper(self.item.id); }
+                            trash => { root.trash-wallpaper(self.item.id); }
+                            edit => { root.edit-wallpaper(self.item.id); }
                         }
-                    }
-                    if root.wallpapers.length == 0: Text {
-                        height: 120px;
-                        text: root.count-all == 0 ? "Nenhum wallpaper ainda. Clique em + para adicionar vídeos, imagens ou GIFs." : "Nada com esse filtro.";
-                        color: Theme.secondary;
-                        horizontal-alignment: center;
+                        // O respiro acima da grade (20px) entra na conta do meio.
+                        if root.wallpapers.length == 0: EmptyState {
+                            property <bool> searching: root.search-text != "";
+                            x: 0px;
+                            y: -20px;
+                            width: library-grid.width;
+                            height: library-grid.height + 20px;
+                            icon: self.searching ? @image-url("icons/search.svg") : root.count-all == 0 ? @image-url("icons/wallpaper.svg") : root.filter == 1 ? @image-url("icons/video.svg") : root.filter == 2 ? @image-url("icons/image.svg") : @image-url("icons/image-play.svg");
+                            title: self.searching ? (root.filter == 1 ? "Nenhum vídeo" : root.filter == 2 ? "Nenhuma imagem" : root.filter == 3 ? "Nenhum GIF" : "Nenhum wallpaper") + " com \"" + root.search-text + "\"" : root.count-all == 0 ? "Sua biblioteca está vazia" : root.filter == 1 ? "Nenhum vídeo ainda" : root.filter == 2 ? "Nenhuma imagem ainda" : "Nenhum GIF ainda";
+                            description: self.searching ? "Confira a palavra ou tente outra." : root.count-all == 0 ? "Adicione vídeos, imagens ou GIFs para usar como wallpaper." : root.filter == 1 ? "Os vídeos que você adicionar aparecem aqui." : root.filter == 2 ? "As imagens que você adicionar aparecem aqui." : "Os GIFs que você adicionar aparecem aqui.";
+                            action: self.searching ? "Limpar a busca" : "Adicionar";
+                            action-icon: self.searching ? @image-url("icons/x.svg") : @image-url("icons/plus.svg");
+                            primary: !self.searching;
+                            clicked => {
+                                if self.searching {
+                                    root.clear-search();
+                                } else {
+                                    root.open-add();
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -922,14 +1105,18 @@ export component App inherits Window {
                             height: 30px;
                             vertical-alignment: center;
                         }
-                        for f[i] in root.skin-filters: NavItem {
-                            icon: i == 0 ? @image-url("icons/layout-grid.svg") : i == 1 ? @image-url("icons/power.svg") : i == 2 ? @image-url("icons/star.svg") : @image-url("icons/folder.svg");
-                            label: f.label;
-                            count: f.count;
-                            active: root.skin-filter == i && !root.skin-detail-open;
-                            clicked => {
-                                root.skin-detail-open = false;
-                                root.set-skin-filter(i);
+                        NavList {
+                            selected: root.skin-filter;
+                            marked: !root.skin-detail-open;
+                            for f[i] in root.skin-filters: NavItem {
+                                icon: i == 0 ? @image-url("icons/layout-grid.svg") : i == 1 ? @image-url("icons/power.svg") : i == 2 ? @image-url("icons/star.svg") : @image-url("icons/folder.svg");
+                                label: f.label;
+                                count: f.count;
+                                active: root.skin-filter == i && !root.skin-detail-open;
+                                clicked => {
+                                    root.skin-detail-open = false;
+                                    root.set-skin-filter(i);
+                                }
                             }
                         }
                         Rectangle { vertical-stretch: 1; }
@@ -990,16 +1177,12 @@ export component App inherits Window {
                             horizontal-stretch: 1;
                             overflow: elide;
                         }
-                        // Skins tiradas da lista: um link para trazer de volta.
-                        if root.hidden-skins > 0: Text {
-                            text: root.hidden-skins + " fora da lista · Mostrar";
-                            color: show-hidden.has-hover ? Theme.accent-text : Theme.link;
-                            vertical-alignment: center;
-                            accessible-role: button;
-                            accessible-label: "Mostrar as skins fora da lista";
-                            accessible-action-default => { root.show-hidden-skins(); }
-                            show-hidden := TouchArea {
-                                mouse-cursor: pointer;
+                        // Skins tiradas da lista: traz de volta.
+                        if root.hidden-skins > 0: VerticalLayout {
+                            alignment: center;
+                            TextButton {
+                                icon: @image-url("icons/eye.svg");
+                                text: "Mostrar " + root.hidden-skins + " fora da lista";
                                 clicked => { root.show-hidden-skins(); }
                             }
                         }
@@ -1011,6 +1194,18 @@ export component App inherits Window {
                                 toggled(v) => { root.toggle-skins(v); }
                             }
                         }
+                        VerticalLayout {
+                            alignment: center;
+                            TextButton {
+                                icon: @image-url("icons/layout-grid.svg");
+                                text: "Ver tudo";
+                                lit: root.skin-filter != 0 || root.skin-search-text != "";
+                                clicked => {
+                                    root.show-all-skins();
+                                    skins-grid.content-y = 0;
+                                }
+                            }
+                        }
                     }
                     Rectangle { height: 8px; }
                     Rectangle {
@@ -1018,16 +1213,19 @@ export component App inherits Window {
                         background: Theme.stroke;
                     }
                     Rectangle { height: 20px; }
-                    Flickable {
+                    skins-grid := Flickable {
                         vertical-stretch: 1;
                         property <int> columns: Math.max(1, Math.floor((self.width + 16px) / 286px));
                         content-width: self.width;
+                        property <string> shown: root.skin-filter + "/" + root.skin-search-text;
+                        changed shown => { self.content-y = 0; }
                         content-height: Math.ceil(root.skin-cards.length / self.columns) * 208px;
                         for item[i] in root.skin-cards: SkinCardView {
                             x: Math.mod(i, parent.columns) * 286px;
                             y: Math.floor(i / parent.columns) * 208px;
                             item: item;
                             open => { root.open-skin(item.key); }
+                            view => { root.preview-skin(item.key); }
                             settings => { root.open-skin-settings(item.key); }
                             edit => { root.skin-action(item.key, "edit"); }
                             folder => { root.skin-action(item.key, "folder"); }
@@ -1035,12 +1233,30 @@ export component App inherits Window {
                             off => { root.skin-action(item.key, "off"); }
                             hide => { root.skin-action(item.key, "hide"); }
                         }
-                    }
-                    if root.skin-cards.length == 0: Text {
-                        height: 120px;
-                        text: "Nenhuma skin com esse filtro.";
-                        color: Theme.secondary;
-                        horizontal-alignment: center;
+                        // Fora de "Ligadas" e "Favoritas", só falta skin quando ela foi tirada da lista.
+                        if root.skin-cards.length == 0: EmptyState {
+                            property <bool> searching: root.skin-search-text != "";
+                            property <bool> marks: root.skin-filter == 1 || root.skin-filter == 2;
+                            x: 0px;
+                            y: -20px;
+                            width: skins-grid.width;
+                            height: skins-grid.height + 20px;
+                            icon: self.searching ? @image-url("icons/search.svg") : root.skin-filter == 1 ? @image-url("icons/power.svg") : root.skin-filter == 2 ? @image-url("icons/star.svg") : @image-url("icons/gauge.svg");
+                            title: self.searching ? "Nenhuma skin com \"" + root.skin-search-text + "\"" : root.skin-filter == 1 ? "Nenhuma skin ligada" : root.skin-filter == 2 ? "Nenhuma favorita ainda" : "Nenhuma skin na lista";
+                            description: self.searching ? "Confira a palavra ou tente outra." : root.skin-filter == 1 ? "Clique numa skin para escolher em quais telas ela aparece." : root.skin-filter == 2 ? "Use Favoritar no menu de uma skin para ela aparecer aqui." : root.hidden-skins > 0 ? "As skins daqui foram tiradas da lista." : "";
+                            action: self.searching ? "Limpar a busca" : self.marks ? "Ver todas as skins" : root.hidden-skins > 0 ? "Mostrar as skins" : "";
+                            action-icon: self.searching ? @image-url("icons/x.svg") : self.marks ? @image-url("icons/layout-grid.svg") : @image-url("icons/eye.svg");
+                            clicked => {
+                                if self.searching {
+                                    root.skin-search-text = "";
+                                    root.skin-search-changed("");
+                                } else if self.marks {
+                                    root.set-skin-filter(0);
+                                } else {
+                                    root.show-hidden-skins();
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1111,6 +1327,7 @@ export component App inherits Window {
                                 title: "Desligada em todas as telas";
                                 description: "Escolha as telas onde ela vai aparecer; cada tela tem as próprias opções.";
                                 PrimaryButton {
+                                    icon: @image-url("icons/monitor.svg");
                                     text: "Escolher telas";
                                     clicked => { root.dialog = 8; }
                                 }
@@ -1131,6 +1348,7 @@ export component App inherits Window {
                                     alignment: center;
                                     Segmented {
                                         width: root.skin-instances.length * 100px;
+                                        icons: [@image-url("icons/monitor.svg"), @image-url("icons/monitor.svg"), @image-url("icons/monitor.svg")];
                                         options: root.skin-instances;
                                         selected <=> root.skin-instance;
                                         changed(i) => { root.select-skin-instance(i); }
@@ -1154,10 +1372,12 @@ export component App inherits Window {
                                 description: "Centro da skin a " + Math.round(height-slider.shown) + "% da altura do monitor (50% = centro).";
                                 indent: true;
                                 SecondaryButton {
+                                    icon: @image-url("icons/crosshair.svg");
                                     text: "Centro";
                                     clicked => { root.set-skin-height(50); }
                                 }
                                 SecondaryButton {
+                                    icon: @image-url("icons/arrow-up-to-line.svg");
                                     text: "Um pouco acima";
                                     clicked => { root.set-skin-height(30); }
                                 }
@@ -1197,6 +1417,7 @@ export component App inherits Window {
                                     input-type: decimal;
                                 }
                                 PrimaryButton {
+                                    icon: @image-url("icons/check.svg");
                                     text: "Aplicar";
                                     clicked => { root.set-skin-xy(x-edit.text, y-edit.text); }
                                 }
@@ -1319,6 +1540,21 @@ export component App inherits Window {
             if root.settings-open: settings-scroll := Flickable {
                 content-width: self.width;
                 content-height: settings.preferred-height;
+                property <string> shown: root.settings-tab + "/" + Search.settings;
+                changed shown => { self.content-y = 0; }
+                // Só as margens: a busca não achou nenhum cartão nesta aba.
+                if settings.preferred-height <= 30px: EmptyState {
+                    x: 0px;
+                    y: 0px;
+                    width: settings-scroll.width;
+                    height: settings-scroll.height;
+                    icon: @image-url("icons/search.svg");
+                    title: "Nada em " + root.settings-tabs[root.settings-tab] + " com \"" + Search.settings + "\"";
+                    description: "Tente outra palavra ou procure em outra aba.";
+                    action: "Limpar a busca";
+                    action-icon: @image-url("icons/x.svg");
+                    clicked => { Search.settings = ""; }
+                }
                 settings := VerticalLayout {
                     width: settings-scroll.width;
                     padding-left: 9px;
@@ -1329,185 +1565,234 @@ export component App inherits Window {
 
                     // Geral
                     if root.settings-tab == 0: VerticalLayout {
-                        SectionHeader { text: "Aparência & comportamento"; }
-                        SettingsCard {
-                            icon: @image-url("icons/play.svg");
-                            title: "Iniciar com o Windows";
-                            description: "O Kage precisa ser executado em segundo plano para reproduzir o wallpaper.";
-                            ToggleSwitch {
-                                checked <=> root.start-with-windows;
-                                toggled(v) => { root.set-start-with-windows(v); }
+                        SettingsSection {
+                            title: "Aparência & comportamento";
+                            SettingsCard {
+                                icon: @image-url("icons/play.svg");
+                                title: "Iniciar com o Windows";
+                                keywords: "inicialização ligar junto abrir sozinho";
+                                description: "O Kage precisa ser executado em segundo plano para reproduzir o wallpaper.";
+                                ToggleSwitch {
+                                    checked <=> root.start-with-windows;
+                                    toggled(v) => { root.set-start-with-windows(v); }
+                                }
+                            }
+                            SettingsCard {
+                                icon: @image-url("icons/panel-bottom.svg");
+                                title: "Ícone da bandeja do sistema";
+                                keywords: "notificação mostrar esconder";
+                                description: "Visibilidade do ícone na bandeja do sistema; o Kage continua rodando com o ícone oculto.";
+                                ToggleSwitch {
+                                    checked <=> root.tray-icon;
+                                    toggled(v) => { root.set-tray-icon(v); }
+                                }
+                            }
+                            SettingsCard {
+                                icon: @image-url("icons/languages.svg");
+                                title: "Idioma";
+                                keywords: "língua português";
+                                description: "Idioma da interface do Kage.";
+                                DropDown {
+                                    model: ["Português (Brasil)"];
+                                    current-index: 0;
+                                }
                             }
                         }
-                        SettingsCard {
-                            icon: @image-url("icons/panel-bottom.svg");
-                            title: "Ícone da bandeja do sistema";
-                            description: "Visibilidade do ícone na bandeja do sistema; o Kage continua rodando com o ícone oculto.";
-                            ToggleSwitch {
-                                checked <=> root.tray-icon;
-                                toggled(v) => { root.set-tray-icon(v); }
+                        SettingsSection {
+                            title: "Janela do Kage";
+                            WindowCard {
+                                opening: root.window-opening;
+                                spot: root.window-spot;
+                                monitors: root.monitors;
+                                size: root.window-size;
+                                default-size: root.default-size;
+                                maximized: root.is-maximized;
+                                set-opening(i) => {
+                                    root.window-opening = i;
+                                    root.set-window-opening(i);
+                                }
+                                center => { root.center-window(); }
+                                reset => { root.reset-window(); }
                             }
                         }
-                        SettingsCard {
-                            icon: @image-url("icons/languages.svg");
-                            title: "Idioma";
-                            description: "Idioma da interface do Kage.";
-                            DropDown {
-                                model: ["Português (Brasil)"];
-                                current-index: 0;
+                        SettingsSection {
+                            title: "Áudio";
+                            SettingsCard {
+                                icon: @image-url("icons/volume-2.svg");
+                                title: "Volume";
+                                keywords: "áudio som mudo";
+                                description: "Nível de volume de todos os wallpapers. Hoje eles tocam sem som.";
+                                soon: true;
+                                RangeSlider {
+                                    enabled: false;
+                                    value: 75;
+                                }
                             }
                         }
-                        SectionHeader { text: "Áudio"; }
-                        SettingsCard {
-                            icon: @image-url("icons/volume-2.svg");
-                            title: "Volume";
-                            description: "Nível de volume de todos os wallpapers. Hoje eles tocam sem som.";
-                            soon: true;
-                            RangeSlider {
-                                enabled: false;
-                                value: 75;
+                        SettingsSection {
+                            title: "Arquivo";
+                            SettingsCard {
+                                icon: @image-url("icons/folder.svg");
+                                title: "Local dos wallpapers";
+                                keywords: "arquivo pasta diretório";
+                                description: "Pasta onde o Kage guarda a configuração e as miniaturas.";
+                                ChevronButton {
+                                    icon: root.folder-expanded ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg");
+                                    tip: "Mostrar a pasta";
+                                    clicked => { root.folder-expanded = !root.folder-expanded; }
+                                }
                             }
-                        }
-                        SectionHeader { text: "Arquivo"; }
-                        SettingsCard {
-                            icon: @image-url("icons/folder.svg");
-                            title: "Local dos wallpapers";
-                            description: "Pasta onde o Kage guarda a configuração e as miniaturas.";
-                            ChevronButton {
-                                icon: root.folder-expanded ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg");
-                                tip: "Mostrar a pasta";
-                                clicked => { root.folder-expanded = !root.folder-expanded; }
-                            }
-                        }
-                        if root.folder-expanded: SettingsCard {
-                            title: root.data-path;
-                            indent: true;
-                            SecondaryButton {
-                                text: "Abrir pasta";
-                                clicked => { root.open-data-folder(); }
+                            if root.folder-expanded || Search.settings != "": SettingsCard {
+                                title: root.data-path;
+                                // Aberto, acompanha o cartão de cima na busca.
+                                keywords: root.folder-expanded ? "local dos wallpapers arquivo pasta diretório" : "";
+                                indent: true;
+                                SecondaryButton {
+                                    icon: @image-url("icons/folder-open.svg");
+                                    text: "Abrir pasta";
+                                    clicked => { root.open-data-folder(); }
+                                }
                             }
                         }
                     }
 
                     // Desempenho
                     if root.settings-tab == 1: VerticalLayout {
-                        SectionHeader { text: "Reprodução do plano de fundo"; }
-                        SettingsCard {
-                            icon: @image-url("icons/maximize.svg");
-                            title: "Quando outro aplicativo estiver em tela cheia";
-                            description: "Definir o que fazer quando algum jogo/aplicativo está em tela cheia.";
-                            PausePlay {
-                                selected <=> root.fullscreen-rule;
-                                changed(v) => { root.set-rule("fullscreen", v); }
-                            }
-                        }
-                        SettingsCard {
-                            icon: @image-url("icons/app-window.svg");
-                            title: "Outro aplicativo em foco";
-                            description: "Definir o que fazer quando algum aplicativo está em foco.";
-                            PausePlay {
-                                selected <=> root.focus-rule;
-                                changed(v) => { root.set-rule("focus", v); }
-                            }
-                        }
-                        SectionHeader { text: "Notebooks"; }
-                        SettingsCard {
-                            icon: @image-url("icons/battery-medium.svg");
-                            title: "Quando estiver na energia da bateria";
-                            description: "(Somente para sistemas com bateria) Mudar reprodução quando o cabo de energia está desconectado.";
-                            PausePlay {
-                                selected <=> root.battery-rule;
-                                changed(v) => { root.set-rule("battery", v); }
-                            }
-                        }
-                        SettingsCard {
-                            icon: @image-url("icons/leaf.svg");
-                            title: "Quando estiver na Economia de Bateria";
-                            description: "Mudar reprodução quando o modo de economia de bateria do Windows estiver ativo.";
-                            PausePlay {
-                                selected <=> root.saver-rule;
-                                changed(v) => { root.set-rule("saver", v); }
-                            }
-                        }
-                        SectionHeader { text: "Sistema"; }
-                        SettingsCard {
-                            icon: @image-url("icons/screen-share.svg");
-                            title: "Quando estiver na Área de Trabalho Remota";
-                            description: "Mudar reprodução quando estiver em uma sessão da Área de Trabalho Remota.";
-                            PausePlay {
-                                selected <=> root.remote-rule;
-                                changed(v) => { root.set-rule("remote", v); }
-                            }
-                        }
-                        SettingsCard {
-                            icon: @image-url("icons/lock.svg");
-                            title: "Reiniciar plano de fundo ao retornar da tela de bloqueio";
-                            soon: true;
-                            ToggleSwitch {
-                                checked: false;
-                                enabled: false;
-                            }
-                        }
-                        SettingsCard {
-                            icon: @image-url("icons/monitor.svg");
-                            title: "Regra de exibição em pausa";
-                            description: "Por tela: pausar o wallpaper somente na tela em que o aplicativo está em foco/tela cheia. Todas: pausar em todas as telas.";
-                            DropDown {
-                                model: ["Por tela", "Todas"];
-                                current-index <=> root.scope;
-                                selected(i) => { root.set-rule("scope", i); }
-                            }
-                        }
-                        SettingsCard {
-                            icon: @image-url("icons/memory-stick.svg");
-                            title: "Liberar memória quando pausado";
-                            description: "O Kage pausa por eventos do Windows e, pausado, solta o decodificador e a memória de vídeo.";
-                            DropDown {
-                                model: ["Nunca", "Depois de 30 s", "Depois de 1 min", "Depois de 2 min", "Depois de 5 min", "Depois de 10 min"];
-                                current-index <=> root.release-index;
-                                selected(i) => { root.set-release(i); }
-                            }
-                        }
-                        SectionHeader { text: "Aplicação"; }
-                        SettingsCard {
-                            icon: @image-url("icons/list-checks.svg");
-                            title: "Regras de aplicativos";
-                            description: "Definir diferentes regras de reprodução dos wallpapers baseado no aplicativo sendo executado.";
-                            ChevronButton {
-                                icon: root.rules-expanded ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg");
-                                tip: "Mostrar as regras";
-                                clicked => { root.rules-expanded = !root.rules-expanded; }
-                            }
-                        }
-                        if root.rules-expanded: VerticalLayout {
-                            for rule[i] in root.app-rules: SettingsCard {
-                                title: rule.exe;
-                                description: rule.action == 0 ? "Pausa enquanto o app tem janela aberta." : rule.action == 1 ? "Nunca pausa o wallpaper, nem cobrindo a tela." : "Pausa e libera a memória na hora.";
-                                indent: true;
-                                SecondaryButton {
-                                    text: "Remover";
-                                    icon: @image-url("icons/trash.svg");
-                                    danger: true;
-                                    clicked => { root.remove-app-rule(i); }
+                        SettingsSection {
+                            title: "Reprodução do plano de fundo";
+                            SettingsCard {
+                                icon: @image-url("icons/maximize.svg");
+                                title: "Quando outro aplicativo estiver em tela cheia";
+                                keywords: "jogo pausar continuar reprodução";
+                                description: "Definir o que fazer quando algum jogo/aplicativo está em tela cheia.";
+                                PausePlay {
+                                    selected <=> root.fullscreen-rule;
+                                    changed(v) => { root.set-rule("fullscreen", v); }
                                 }
                             }
                             SettingsCard {
-                                indent: true;
-                                title: "Nova regra";
-                                exe-edit := TextBox {
-                                    width: 260px;
-                                    placeholder: "programa.exe (ex.: obs64.exe)";
+                                icon: @image-url("icons/app-window.svg");
+                                title: "Outro aplicativo em foco";
+                                keywords: "janela pausar continuar reprodução";
+                                description: "Definir o que fazer quando algum aplicativo está em foco.";
+                                PausePlay {
+                                    selected <=> root.focus-rule;
+                                    changed(v) => { root.set-rule("focus", v); }
                                 }
-                                action-box := DropDown {
-                                    width: 180px;
-                                    model: ["Pausar", "Ignorar", "Liberar memória"];
+                            }
+                        }
+                        SettingsSection {
+                            title: "Notebooks";
+                            SettingsCard {
+                                icon: @image-url("icons/battery-medium.svg");
+                                title: "Quando estiver na energia da bateria";
+                                keywords: "notebook tomada pausar continuar";
+                                description: "(Somente para sistemas com bateria) Mudar reprodução quando o cabo de energia está desconectado.";
+                                PausePlay {
+                                    selected <=> root.battery-rule;
+                                    changed(v) => { root.set-rule("battery", v); }
                                 }
-                                SecondaryButton {
-                                    text: "Adicionar";
-                                    icon: @image-url("icons/plus.svg");
-                                    clicked => {
-                                        root.add-app-rule(exe-edit.text, action-box.current-index);
-                                        exe-edit.text = "";
+                            }
+                            SettingsCard {
+                                icon: @image-url("icons/leaf.svg");
+                                title: "Quando estiver na Economia de Bateria";
+                                keywords: "notebook energia pausar continuar";
+                                description: "Mudar reprodução quando o modo de economia de bateria do Windows estiver ativo.";
+                                PausePlay {
+                                    selected <=> root.saver-rule;
+                                    changed(v) => { root.set-rule("saver", v); }
+                                }
+                            }
+                        }
+                        SettingsSection {
+                            title: "Sistema";
+                            SettingsCard {
+                                icon: @image-url("icons/screen-share.svg");
+                                title: "Quando estiver na Área de Trabalho Remota";
+                                keywords: "acesso remoto rdp pausar continuar";
+                                description: "Mudar reprodução quando estiver em uma sessão da Área de Trabalho Remota.";
+                                PausePlay {
+                                    selected <=> root.remote-rule;
+                                    changed(v) => { root.set-rule("remote", v); }
+                                }
+                            }
+                            SettingsCard {
+                                icon: @image-url("icons/lock.svg");
+                                title: "Reiniciar plano de fundo ao retornar da tela de bloqueio";
+                                soon: true;
+                                ToggleSwitch {
+                                    checked: false;
+                                    enabled: false;
+                                }
+                            }
+                            SettingsCard {
+                                icon: @image-url("icons/monitor.svg");
+                                title: "Regra de exibição em pausa";
+                                keywords: "monitor";
+                                description: "Por tela: pausar o wallpaper somente na tela em que o aplicativo está em foco/tela cheia. Todas: pausar em todas as telas.";
+                                DropDown {
+                                    model: ["Por tela", "Todas"];
+                                    current-index <=> root.scope;
+                                    selected(i) => { root.set-rule("scope", i); }
+                                }
+                            }
+                            SettingsCard {
+                                icon: @image-url("icons/memory-stick.svg");
+                                title: "Liberar memória quando pausado";
+                                keywords: "ram vídeo tempo segundos minutos";
+                                description: "O Kage pausa por eventos do Windows e, pausado, solta o decodificador e a memória de vídeo.";
+                                DropDown {
+                                    model: ["Nunca", "Depois de 30 s", "Depois de 1 min", "Depois de 2 min", "Depois de 5 min", "Depois de 10 min"];
+                                    current-index <=> root.release-index;
+                                    selected(i) => { root.set-release(i); }
+                                }
+                            }
+                        }
+                        SettingsSection {
+                            title: "Aplicação";
+                            SettingsCard {
+                                icon: @image-url("icons/list-checks.svg");
+                                title: "Regras de aplicativos";
+                                keywords: "jogo programa exe exceção pausar ignorar";
+                                description: "Definir diferentes regras de reprodução dos wallpapers baseado no aplicativo sendo executado.";
+                                ChevronButton {
+                                    icon: root.rules-expanded ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg");
+                                    tip: "Mostrar as regras";
+                                    clicked => { root.rules-expanded = !root.rules-expanded; }
+                                }
+                            }
+                            if root.rules-expanded || Search.settings != "": VerticalLayout {
+                                for rule[i] in root.app-rules: SettingsCard {
+                                    title: rule.exe;
+                                    keywords: root.rules-expanded ? "regras de aplicativos jogo programa" : "";
+                                    description: rule.action == 0 ? "Pausa enquanto o app tem janela aberta." : rule.action == 1 ? "Nunca pausa o wallpaper, nem cobrindo a tela." : "Pausa e libera a memória na hora.";
+                                    indent: true;
+                                    SecondaryButton {
+                                        text: "Remover";
+                                        icon: @image-url("icons/trash.svg");
+                                        danger: true;
+                                        clicked => { root.remove-app-rule(i); }
+                                    }
+                                }
+                                SettingsCard {
+                                    indent: true;
+                                    title: "Nova regra";
+                                    keywords: root.rules-expanded ? "regras de aplicativos jogo programa" : "";
+                                    exe-edit := TextBox {
+                                        width: 260px;
+                                        placeholder: "programa.exe (ex.: obs64.exe)";
+                                    }
+                                    action-box := DropDown {
+                                        width: 180px;
+                                        model: ["Pausar", "Ignorar", "Liberar memória"];
+                                    }
+                                    SecondaryButton {
+                                        text: "Adicionar";
+                                        icon: @image-url("icons/plus.svg");
+                                        clicked => {
+                                            root.add-app-rule(exe-edit.text, action-box.current-index);
+                                            exe-edit.text = "";
+                                        }
                                     }
                                 }
                             }
@@ -1516,169 +1801,200 @@ export component App inherits Window {
 
                     // Plano de fundo
                     if root.settings-tab == 2: VerticalLayout {
-                        SectionHeader { text: "Aparência & comportamento"; }
-                        SettingsCard {
-                            icon: @image-url("icons/wallpaper.svg");
-                            title: "Imagem da Área de Trabalho";
-                            description: "Definir uma imagem do wallpaper animado como papel de parede da área de trabalho.";
-                            soon: true;
-                            ToggleSwitch {
-                                checked: false;
-                                enabled: false;
+                        SettingsSection {
+                            title: "Aparência & comportamento";
+                            SettingsCard {
+                                icon: @image-url("icons/wallpaper.svg");
+                                title: "Imagem da Área de Trabalho";
+                                keywords: "fundo";
+                                description: "Definir uma imagem do wallpaper animado como papel de parede da área de trabalho.";
+                                soon: true;
+                                ToggleSwitch {
+                                    checked: false;
+                                    enabled: false;
+                                }
+                            }
+                            SettingsCard {
+                                icon: @image-url("icons/scaling.svg");
+                                title: "Escolha um ajuste";
+                                keywords: "preencher ajustar esticar tamanho encaixe";
+                                description: "Algoritmo de dimensionamento do wallpaper.";
+                                DropDown {
+                                    model: ["Preencher", "Ajustar", "Esticar"];
+                                    current-index <=> root.fit;
+                                    selected(i) => { root.set-fit(i); }
+                                }
+                            }
+                            SettingsCard {
+                                icon: @image-url("icons/columns-2.svg");
+                                title: "Disposição";
+                                keywords: "tela span duplicar monitor";
+                                description: "Como o wallpaper é aplicado às telas conectadas.";
+                                DropDown {
+                                    model: ["Tela", "Span", "Duplicar"];
+                                    current-index <=> root.arrangement;
+                                    selected(i) => { root.set-arrangement(i); }
+                                }
+                            }
+                            SettingsCard {
+                                icon: @image-url("icons/monitor-play.svg");
+                                title: "Sempre selecionar a tela ao escolher o wallpaper";
+                                keywords: "perguntar";
+                                description: "Com mais de um monitor, clicar num wallpaper abre a escolha do monitor.";
+                                ToggleSwitch {
+                                    checked <=> root.ask-monitor;
+                                    toggled(v) => { root.set-ask-monitor(v); }
+                                }
                             }
                         }
-                        SettingsCard {
-                            icon: @image-url("icons/scaling.svg");
-                            title: "Escolha um ajuste";
-                            description: "Algoritmo de dimensionamento do wallpaper.";
-                            DropDown {
-                                model: ["Preencher", "Ajustar", "Esticar"];
-                                current-index <=> root.fit;
-                                selected(i) => { root.set-fit(i); }
+                        SettingsSection {
+                            title: "Plugins";
+                            SettingsCard {
+                                icon: @image-url("icons/clapperboard.svg");
+                                title: "Reprodutor de vídeo";
+                                keywords: "plugin player";
+                                description: "Media Foundation do Windows, um decodificador por vídeo mesmo em vários monitores.";
+                                DropDown {
+                                    model: ["Media Foundation"];
+                                    current-index: 0;
+                                }
                             }
-                        }
-                        SettingsCard {
-                            icon: @image-url("icons/columns-2.svg");
-                            title: "Disposição";
-                            description: "Como o wallpaper é aplicado às telas conectadas.";
-                            DropDown {
-                                model: ["Tela", "Span", "Duplicar"];
-                                current-index <=> root.arrangement;
-                                selected(i) => { root.set-arrangement(i); }
+                            SettingsCard {
+                                title: "Decodificação via GPU";
+                                keywords: "reprodutor de vídeo hardware";
+                                description: "Sempre na placa de vídeo.";
+                                indent: true;
+                                ToggleSwitch {
+                                    checked: true;
+                                    enabled: false;
+                                }
                             }
-                        }
-                        SettingsCard {
-                            icon: @image-url("icons/monitor-play.svg");
-                            title: "Sempre selecionar a tela ao escolher o wallpaper";
-                            description: "Com mais de um monitor, clicar num wallpaper abre a escolha do monitor.";
-                            ToggleSwitch {
-                                checked <=> root.ask-monitor;
-                                toggled(v) => { root.set-ask-monitor(v); }
+                            SettingsCard {
+                                icon: @image-url("icons/globe.svg");
+                                title: "Navegador";
+                                keywords: "plugin site internet";
+                                description: "Wallpapers de página web e URL do YouTube.";
+                                soon: true;
                             }
-                        }
-                        SectionHeader { text: "Plugins"; }
-                        SettingsCard {
-                            icon: @image-url("icons/clapperboard.svg");
-                            title: "Reprodutor de vídeo";
-                            description: "Media Foundation do Windows, um decodificador por vídeo mesmo em vários monitores.";
-                            DropDown {
-                                model: ["Media Foundation"];
-                                current-index: 0;
-                            }
-                        }
-                        SettingsCard {
-                            title: "Decodificação via GPU";
-                            description: "Sempre na placa de vídeo.";
-                            indent: true;
-                            ToggleSwitch {
-                                checked: true;
-                                enabled: false;
-                            }
-                        }
-                        SettingsCard {
-                            icon: @image-url("icons/globe.svg");
-                            title: "Navegador";
-                            description: "Wallpapers de página web e URL do YouTube.";
-                            soon: true;
                         }
                     }
 
                     // Protetor de tela
                     if root.settings-tab == 3: VerticalLayout {
-                        SectionHeader { text: "Aparência & comportamento"; }
-                        SettingsCard {
-                            icon: @image-url("icons/timer.svg");
-                            title: "Após o tempo de inatividade selecionado, usar o wallpaper atual como protetor de tela.";
-                            soon: true;
-                            DropDown {
-                                enabled: false;
-                                model: ["Off"];
-                                current-index: 0;
+                        SettingsSection {
+                            title: "Aparência & comportamento";
+                            SettingsCard {
+                                icon: @image-url("icons/timer.svg");
+                                title: "Após o tempo de inatividade selecionado, usar o wallpaper atual como protetor de tela.";
+                                soon: true;
+                                DropDown {
+                                    enabled: false;
+                                    model: ["Off"];
+                                    current-index: 0;
+                                }
                             }
-                        }
-                        SettingsCard {
-                            icon: @image-url("icons/log-in.svg");
-                            title: "Ao retornar, exibir tela de logon";
-                            soon: true;
-                            ToggleSwitch {
-                                checked: false;
-                                enabled: false;
+                            SettingsCard {
+                                icon: @image-url("icons/log-in.svg");
+                                title: "Ao retornar, exibir tela de logon";
+                                keywords: "protetor de tela senha";
+                                soon: true;
+                                ToggleSwitch {
+                                    checked: false;
+                                    enabled: false;
+                                }
                             }
-                        }
-                        SettingsCard {
-                            icon: @image-url("icons/moon.svg");
-                            title: "Desvanecer para preto antes de começar";
-                            soon: true;
-                            ToggleSwitch {
-                                checked: true;
-                                enabled: false;
+                            SettingsCard {
+                                icon: @image-url("icons/moon.svg");
+                                title: "Desvanecer para preto antes de começar";
+                                keywords: "protetor de tela escurecer";
+                                soon: true;
+                                ToggleSwitch {
+                                    checked: true;
+                                    enabled: false;
+                                }
                             }
                         }
                     }
 
                     // Sistema
                     if root.settings-tab == 4: VerticalLayout {
-                        SectionHeader { text: "Aparência & comportamento"; }
-                        SettingsCard {
-                            icon: @image-url("icons/panel-bottom.svg");
-                            title: "Tema da Barra de Tarefas";
-                            description: "Alterar a aparência da barra de tarefas do sistema.";
-                            soon: true;
-                            DropDown {
-                                enabled: false;
-                                model: ["Desligado"];
-                                current-index: 0;
+                        SettingsSection {
+                            title: "Aparência & comportamento";
+                            SettingsCard {
+                                icon: @image-url("icons/panel-bottom.svg");
+                                title: "Tema da Barra de Tarefas";
+                                keywords: "transparente";
+                                description: "Alterar a aparência da barra de tarefas do sistema.";
+                                soon: true;
+                                DropDown {
+                                    enabled: false;
+                                    model: ["Desligado"];
+                                    current-index: 0;
+                                }
                             }
                         }
-                        SectionHeader { text: "Motor"; }
-                        SettingsCard {
-                            icon: @image-url("icons/cpu.svg");
-                            title: root.engine-running ? "Motor ativo" : "Motor parado";
-                            description: root.engine-running ? "Toca os wallpapers e as skins. " + root.engine-detail : "Nenhum wallpaper animado na tela.";
-                            if !root.engine-running: PrimaryButton {
-                                text: "Iniciar";
-                                clicked => { root.start-engine(); }
-                            }
-                            if root.engine-running: SecondaryButton {
-                                text: "Parar";
-                                danger: true;
-                                clicked => { root.stop-engine(); }
-                            }
-                        }
-                        SectionHeader { text: "Desenvolvedor"; }
-                        SettingsCard {
-                            icon: @image-url("icons/file-text.svg");
-                            title: "Arquivo de log";
-                            description: "O que o motor fez: monitores, pausas, memória liberada.";
-                            ChevronButton {
-                                tip: "Abrir o registro";
-                                clicked => { root.open-log(); }
+                        SettingsSection {
+                            title: "Motor";
+                            SettingsCard {
+                                icon: @image-url("icons/cpu.svg");
+                                title: root.engine-running ? "Motor ativo" : "Motor parado";
+                                keywords: "iniciar parar memória";
+                                description: root.engine-running ? "Toca os wallpapers e as skins. " + root.engine-detail : "Nenhum wallpaper animado na tela.";
+                                if !root.engine-running: PrimaryButton {
+                                    icon: @image-url("icons/play.svg");
+                                    text: "Iniciar";
+                                    clicked => { root.start-engine(); }
+                                }
+                                if root.engine-running: SecondaryButton {
+                                    icon: @image-url("icons/square.svg");
+                                    text: "Parar";
+                                    danger: true;
+                                    clicked => { root.stop-engine(); }
+                                }
                             }
                         }
-                        SettingsCard {
-                            icon: @image-url("icons/folder-cog.svg");
-                            title: "Pasta de dados";
-                            description: root.data-path;
-                            ChevronButton {
-                                tip: "Abrir a pasta";
-                                clicked => { root.open-data-folder(); }
+                        SettingsSection {
+                            title: "Desenvolvedor";
+                            SettingsCard {
+                                icon: @image-url("icons/file-text.svg");
+                                title: "Arquivo de log";
+                                keywords: "registro erro";
+                                description: "O que o motor fez: monitores, pausas, memória liberada.";
+                                ChevronButton {
+                                    tip: "Abrir o registro";
+                                    clicked => { root.open-log(); }
+                                }
+                            }
+                            SettingsCard {
+                                icon: @image-url("icons/folder-cog.svg");
+                                title: "Pasta de dados";
+                                keywords: "arquivos configuração abrir";
+                                description: root.data-path;
+                                ChevronButton {
+                                    tip: "Abrir a pasta";
+                                    clicked => { root.open-data-folder(); }
+                                }
                             }
                         }
-                        SectionHeader { text: "Sobre"; }
-                        SettingsCard {
-                            icon: @image-url("icons/info.svg");
-                            title: "Kage 0.1.0";
-                            description: "Wallpaper animado e skins na área de trabalho, com motor em Rust. Ícones do Lucide (licença ISC).";
+                        SettingsSection {
+                            title: "Sobre";
+                            SettingsCard {
+                                icon: @image-url("icons/info.svg");
+                                title: "Kage " + root.version;
+                                keywords: "sobre versão";
+                                description: "Wallpaper animado e skins na área de trabalho, com motor em Rust. Ícones do Lucide (licença ISC).";
+                            }
                         }
                     }
                 }
             }
 
+
             // ---------- diálogos ----------
             if root.dialog != 0: Rectangle {
                 background: Theme.overlay;
                 // Esc fecha o diálogo, mesmo com o foco no campo de texto (a tecla sobe até aqui).
-                FocusScope {
+                dialog-keys := FocusScope {
                     init => { self.focus(); }
                     key-pressed(event) => {
                         if event.text == Key.Escape {
@@ -1696,180 +2012,134 @@ export component App inherits Window {
                             alignment: center;
 
                             // 1. Adicionar
-                            if root.dialog == 1: Dialog {
-                                title: "Adicionar";
-                                primary-text: "OK";
-                                primary => { root.dialog = 0; }
-                                DashedBox {
-                                    height: 190px;
-                                    accessible-role: button;
-                                    accessible-label: "Clique para escolher os arquivos";
-                                    accessible-action-default => { root.add-files(); }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        spacing: 14px;
-                                        HorizontalLayout {
-                                            alignment: center;
-                                            Icon {
-                                                width: 44px;
-                                                height: 44px;
-                                                source: @image-url("icons/files.svg");
-                                                colorize: Theme.secondary;
-                                            }
-                                        }
-                                        Text {
-                                            text: "Clique para escolher os arquivos";
-                                            color: Theme.secondary;
-                                            font-size: 14px;
-                                            horizontal-alignment: center;
-                                        }
-                                    }
-                                    TouchArea {
-                                        clicked => { root.add-files(); }
-                                    }
-                                }
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    ActionRow {
-                                        icon: @image-url("icons/image.svg");
-                                        title: "Escolha um arquivo";
-                                        subtitle: "Definir vídeos, imagens e GIFs como wallpaper.";
-                                        clicked => { root.add-files(); }
-                                    }
-                                    ActionRow {
-                                        icon: @image-url("icons/folder-open.svg");
-                                        title: "Escolha uma pasta";
-                                        subtitle: "Adicionar todos os vídeos, imagens e GIFs da pasta.";
-                                        clicked => { root.add-folder(); }
-                                    }
-                                    ActionRow {
-                                        icon: @image-url("icons/link.svg");
-                                        title: "Insira a URL";
-                                        subtitle: "Definir a página da web da URL selecionada como wallpaper.";
-                                        enabled: false;
-                                    }
-                                }
+                            if root.dialog == 1: AddDialog {
+                                kind <=> root.add-kind;
+                                step: root.add-step;
+                                busy: root.add-busy;
+                                items: root.add-items;
+                                pack-name: root.pack-name;
+                                pack-note: root.pack-note;
+                                pack: root.pack-skins;
+                                picked: root.pack-picked;
+                                pick-files => { root.add-files(); }
+                                pick-folder => { root.add-folder(); }
+                                pick-pack => { root.add-pack(); }
+                                pick-pack-folder => { root.add-pack-folder(); }
+                                rename(i, text) => { root.rename-added(i, text); }
+                                use-wallpaper(i) => { root.use-added(i); }
+                                toggle(i) => { root.toggle-pack-skin(i); }
+                                install => { root.install-pack(); }
+                                use-skin(i) => { root.use-pack-skin(i); }
+                                again => { root.add-again(); }
+                                close => { root.dialog = 0; }
+                                refocus => { dialog-keys.focus(); }
                             }
 
                             // 2. Escolha um monitor (botão do topo)
-                            if root.dialog == 2: Dialog {
-                                title: "Escolha um monitor";
-                                dialog-width: 540px;
-                                primary-text: "OK";
-                                primary => { root.dialog = 0; }
-                                HorizontalLayout {
-                                    height: 40px;
-                                    spacing: 4px;
-                                    TopTab {
-                                        label: "Plano de Fundo";
-                                        active: true;
-                                    }
-                                    TopTab {
-                                        label: "Protetor de Tela";
-                                        enabled: false;
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
-                                }
-                                MonitorMap {
-                                    height: 270px;
-                                    monitors: root.monitors;
-                                    map-x: root.map-x;
-                                    map-y: root.map-y;
-                                    map-w: root.map-w;
-                                    map-h: root.map-h;
-                                    selected: root.selected-monitor;
-                                    show-selection: root.arrangement == 0;
-                                    select(i) => { root.select-monitor(i); }
-                                }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    SecondaryButton {
-                                        icon: @image-url("icons/x.svg");
-                                        text: "Fechar Wallpapers";
-                                        clicked => { root.clear-wallpapers(); }
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
-                                }
-                                Rectangle {
-                                    height: arrangement-box.preferred-height;
-                                    border-radius: 4px;
-                                    background: Theme.dialog-card;
-                                    border-width: 1px;
-                                    border-color: Theme.stroke;
-                                    arrangement-box := VerticalLayout {
-                                        padding: 14px;
-                                        spacing: 8px;
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Icon {
-                                                source: @image-url("icons/layout-grid.svg");
-                                            }
-                                            Text {
-                                                text: "Selecione a disposição do wallpaper";
-                                                color: Theme.text;
-                                                font-size: 14px;
-                                                font-weight: 600;
-                                            }
-                                        }
-                                        Text {
-                                            text: "Como o wallpaper é aplicado às telas conectadas.";
-                                            color: Theme.secondary;
-                                            font-size: 12px;
-                                        }
-                                        HorizontalLayout {
-                                            Segmented {
-                                                width: 250px;
-                                                options: ["Tela (" + (root.selected-monitor + 1) + ")", "Span", "Duplicar"];
-                                                selected <=> root.arrangement;
-                                                changed(v) => { root.set-arrangement(v); }
-                                            }
-                                            Rectangle { horizontal-stretch: 1; }
-                                        }
-                                        Check {
-                                            text: "Sempre selecionar a tela ao escolher o wallpaper";
-                                            checked <=> root.ask-monitor;
-                                            toggled(v) => { root.set-ask-monitor(v); }
-                                        }
-                                    }
-                                }
+                            if root.dialog == 2: MonitorsDialog {
+                                monitors: root.monitors;
+                                map-x: root.map-x;
+                                map-y: root.map-y;
+                                map-w: root.map-w;
+                                map-h: root.map-h;
+                                mode: root.mode-of(root.arrangement);
+                                selected: root.selected-monitor;
+                                ask <=> root.ask-monitor;
+                                carousel-on <=> root.carousel-on;
+                                carousel-note: root.carousel-note;
+                                set-mode(v) => { root.set-arrangement(root.mode-of(v)); }
+                                select(i) => { root.select-monitor(i); }
+                                set-ask(v) => { root.set-ask-monitor(v); }
+                                set-carousel(v) => { root.set-carousel-on(v); }
+                                open-carousel => { root.dialog = 13; }
+                                swap => { root.swap-wallpaper(); }
+                                tune(id) => { root.customize-wallpaper(id); }
+                                clear => { root.clear-monitor(); }
+                                close => { root.dialog = 0; }
                             }
 
                             // 3. Escolha um monitor (clique num wallpaper)
-                            if root.dialog == 3: Dialog {
-                                title: "Escolha um monitor";
-                                dialog-width: 540px;
-                                secondary-text: "Cancelar";
-                                secondary => { root.dialog = 0; }
-                                Text {
-                                    text: "Clique no monitor onde vai ficar \"" + root.pending-title + "\".";
-                                    color: Theme.secondary;
-                                    font-size: 14px;
-                                    wrap: word-wrap;
-                                }
-                                MonitorMap {
-                                    height: 270px;
-                                    monitors: root.monitors;
-                                    map-x: root.map-x;
-                                    map-y: root.map-y;
-                                    map-w: root.map-w;
-                                    map-h: root.map-h;
-                                    selected: root.selected-monitor;
-                                    show-selection: false;
-                                    select(i) => { root.apply-to-monitor(i); }
-                                }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    SecondaryButton {
-                                        icon: @image-url("icons/columns-2.svg");
-                                        text: "Todos os monitores";
-                                        clicked => { root.apply-to-all(0); }
+                            if root.dialog == 3: UseDialog {
+                                picture: root.pending-thumb;
+                                name: root.pending-title;
+                                monitors: root.monitors;
+                                map-x: root.map-x;
+                                map-y: root.map-y;
+                                map-w: root.map-w;
+                                map-h: root.map-h;
+                                mode <=> root.use-mode;
+                                selected <=> root.use-monitor;
+                                use => {
+                                    if root.use-mode == 0 {
+                                        root.apply-to-monitor(root.use-monitor);
+                                    } else {
+                                        root.apply-to-all(root.use-mode == 2 ? 1 : 0);
                                     }
-                                    SecondaryButton {
-                                        icon: @image-url("icons/maximize.svg");
-                                        text: "Atravessar todos (Span)";
-                                        clicked => { root.apply-to-all(1); }
+                                }
+                                close => { root.close-use(); }
+                            }
+
+                            // 13. Carrossel
+                            if root.dialog == 13: CarouselDialog {
+                                on <=> root.carousel-on;
+                                times: root.carousel-times;
+                                time <=> root.carousel-time;
+                                order <=> root.carousel-order;
+                                which <=> root.carousel-which;
+                                items: root.carousel-items;
+                                picked: root.carousel-picked;
+                                room: root.height;
+                                set-on(v) => { root.set-carousel-on(v); }
+                                set-time(i) => { root.set-carousel-time(i); }
+                                set-order(i) => { root.set-carousel-order(i); }
+                                set-which(i) => { root.set-carousel-which(i); }
+                                toggle(i) => { root.toggle-carousel-item(i); }
+                                next => { root.next-in-carousel(); }
+                                close => { root.dialog = 0; }
+                            }
+
+                            // 12. Visualização da skin, no tamanho em que ela aparece na tela
+                            if root.dialog == 12: Dialog {
+                                title: root.viewed-name;
+                                dialog-width: 860px;
+                                secondary-icon: @image-url("icons/monitor.svg");
+                                secondary-text: "Escolher telas";
+                                secondary => { root.open-skin(root.viewed-skin); }
+                                primary-icon: @image-url("icons/x.svg");
+                                primary-text: "Fechar";
+                                primary => { root.dialog = 0; }
+                                stage := Rectangle {
+                                    property <MonitorItem> monitor: root.monitors[root.selected-monitor];
+                                    height: 400px;
+                                    border-radius: 4px;
+                                    clip: true;
+                                    background: Theme.preview;
+                                    if stage.monitor.has-thumb: Image {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        source: stage.monitor.thumb;
+                                        image-fit: cover;
                                     }
-                                    Rectangle { horizontal-stretch: 1; }
+                                    if root.viewed-state == 1: Image {
+                                        property <length> real-width: self.source.width * 1phx;
+                                        property <length> real-height: self.source.height * 1phx;
+                                        // Maior que o quadro, encolhe até caber.
+                                        property <float> shrink: Math.min(1, (parent.width - 32px) / Math.max(1px, self.real-width), (parent.height - 32px) / Math.max(1px, self.real-height));
+                                        accessible-role: image;
+                                        accessible-label: "Visualização de " + root.viewed-name;
+                                        width: self.real-width * self.shrink;
+                                        height: self.real-height * self.shrink;
+                                        source: root.viewed-image;
+                                        image-fit: fill;
+                                    }
+                                    if root.viewed-state != 1: Rectangle {
+                                        background: #000000a0;
+                                        Text {
+                                            text: root.viewed-state == 0 ? "Desenhando a skin…" : "Não deu para desenhar esta skin.";
+                                            color: #ffffff;
+                                            font-size: 14px;
+                                        }
+                                    }
                                 }
                             }
 
@@ -1926,6 +2196,7 @@ export component App inherits Window {
                             if root.dialog == 5: Dialog {
                                 title: "Customizar";
                                 dialog-width: 560px;
+                                secondary-icon: @image-url("icons/rotate-ccw.svg");
                                 secondary-text: "Restaurar padrão";
                                 secondary => { root.reset-look(); }
                                 primary-text: "OK";
@@ -1986,6 +2257,7 @@ export component App inherits Window {
                                 dialog-width: 480px;
                                 secondary-text: "Cancelar";
                                 secondary => { root.dialog = 0; }
+                                primary-icon: @image-url("icons/save.svg");
                                 primary-text: "Salvar";
                                 primary => { root.rename-wallpaper(title-edit.text); }
                                 Text {
@@ -1996,13 +2268,14 @@ export component App inherits Window {
                                     text: root.edit-title;
                                     placeholder: "Nome";
                                     accepted(text) => { root.rename-wallpaper(text); }
+                                    left => { dialog-keys.focus(); }
                                 }
                             }
 
                             // 7. Tema
                             if root.dialog == 7: Dialog {
                                 title: "Tema";
-                                dialog-width: 540px;
+                                dialog-width: 620px;
                                 primary-text: "OK";
                                 primary => { root.dialog = 0; }
                                 VerticalLayout {
@@ -2068,7 +2341,8 @@ export component App inherits Window {
                                         VerticalLayout {
                                             alignment: center;
                                             Segmented {
-                                                width: 230px;
+                                                width: 306px;
+                                                icons: [@image-url("icons/app-window.svg"), @image-url("icons/sun.svg"), @image-url("icons/moon.svg")];
                                                 options: ["Sistema", "Claro", "Escuro"];
                                                 selected <=> root.theme-choice;
                                                 changed(i) => { root.set-theme(i); }
@@ -2128,8 +2402,10 @@ export component App inherits Window {
                                 property <bool> busy: root.update-state == 1 || root.update-state == 4 || root.update-state == 5;
                                 title: "Atualizações";
                                 dialog-width: 540px;
+                                secondary-icon: @image-url("icons/refresh-cw.svg");
                                 secondary-text: self.busy ? "" : "Procurar de novo";
                                 secondary => { root.check-update(); }
+                                primary-icon: root.update-state >= 3 ? @image-url("icons/download.svg") : @image-url("icons/check.svg");
                                 primary-text: root.update-state == 3 ? "Atualizar agora" : root.update-state == 4 ? "Baixando..." : root.update-state == 5 ? "Instalando..." : "OK";
                                 primary-enabled: !self.busy || root.update-state == 1;
                                 primary => {
@@ -2322,32 +2598,22 @@ export component App inherits Window {
                             }
 
                             // 8. Telas de uma skin
-                            if root.dialog == 8: Dialog {
-                                title: "Escolha as telas";
-                                dialog-width: 540px;
-                                secondary-text: "Configurar a skin";
-                                secondary => {
+                            if root.dialog == 8: SkinScreensDialog {
+                                picture: root.skin-preview;
+                                name: root.skin-name;
+                                on: root.active-skins;
+                                max: root.max-skins;
+                                monitors: root.monitors;
+                                map-x: root.map-x;
+                                map-y: root.map-y;
+                                map-w: root.map-w;
+                                map-h: root.map-h;
+                                select(i) => { root.toggle-skin-screen(i); }
+                                setup => {
                                     root.dialog = 0;
                                     root.skin-detail-open = true;
                                 }
-                                primary-text: "OK";
-                                primary => { root.dialog = 0; }
-                                Text {
-                                    text: "Clique numa tela para ligar ou desligar \"" + root.skin-name + "\" nela. Até " + root.max-skins + " skins ligadas ao mesmo tempo (agora " + root.active-skins + ").";
-                                    color: Theme.secondary;
-                                    font-size: 14px;
-                                    wrap: word-wrap;
-                                }
-                                MonitorMap {
-                                    height: 270px;
-                                    monitors: root.monitors;
-                                    map-x: root.map-x;
-                                    map-y: root.map-y;
-                                    map-w: root.map-w;
-                                    map-h: root.map-h;
-                                    show-selection: false;
-                                    select(i) => { root.toggle-skin-screen(i); }
-                                }
+                                close => { root.dialog = 0; }
                             }
                         }
                     }

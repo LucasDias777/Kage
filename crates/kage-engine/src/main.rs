@@ -14,12 +14,14 @@
 //!   --app <programa.exe>=pause|ignore|release (pode repetir)
 //!   --release-after <segundos>|off   (padrão 120)
 //!   --skins                       desenha as skins ativas do Rainmeter.ini
-//! Conferência de skin: kage-engine --render-skin <skin.ini> <saida.png>
+//! Conferência de skin: kage-engine --render-skin <skin.ini> <saida.png> [pasta das skins]
+//! Visualização na janela do Kage: kage-engine --preview-skin <skin.ini>   (imagens pela saída)
 
 // Na versão final o motor é programa de janela: iniciando com o Windows, não abre console. Chamado
 // de um terminal, ele se liga ao console de quem chamou para as mensagens continuarem aparecendo.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod carousel;
 mod desktop;
 mod from_config;
 mod gpu;
@@ -29,6 +31,9 @@ mod media;
 mod monitors;
 mod now_playing;
 mod pause;
+#[cfg(test)]
+mod resume_probe;
+mod scene;
 mod skinhost;
 mod skins;
 mod surface;
@@ -64,6 +69,7 @@ use windows_core::BOOL;
 
 use media::Source;
 use pause::{AppAction, Reason, Rule, Rules, Scope};
+use scene::Scene;
 
 static RUNNING: AtomicBool = AtomicBool::new(true);
 
@@ -170,16 +176,25 @@ fn main() -> ExitCode {
     }
     if raw.first().map(String::as_str) == Some("--render-skin") {
         let (Some(ini), Some(out)) = (raw.get(1), raw.get(2)) else {
-            eprintln!("Uso: kage-engine --render-skin <skin.ini> <saida.png>");
+            eprintln!("Uso: kage-engine --render-skin <skin.ini> <saida.png> [pasta das skins]");
             return ExitCode::from(2);
         };
-        return match with_media_foundation(|| render_skin(Path::new(ini), Path::new(out))) {
+        // A pasta vem quando a skin ainda não foi instalada (pacote sendo conferido).
+        let root = raw.get(3).map_or_else(|| skinhost::skins_root_for(Path::new(ini)), PathBuf::from);
+        return match with_media_foundation(|| render_skin(Path::new(ini), Path::new(out), &root)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("Erro: {error}");
                 ExitCode::FAILURE
             }
         };
+    }
+    if raw.first().map(String::as_str) == Some("--preview-skin") {
+        let Some(ini) = raw.get(1) else {
+            eprintln!("Uso: kage-engine --preview-skin <skin.ini>");
+            return ExitCode::from(2);
+        };
+        return exit_code(with_media_foundation(|| preview_skin(Path::new(ini))));
     }
     let args = match parse_args(raw.into_iter()) {
         Ok(args) => args,
@@ -313,7 +328,7 @@ fn run(args: &Args) -> windows_core::Result<()> {
         if args.skins == SkinSource::Rainmeter {
             host.apply(&skinhost::rainmeter_entries(), &[], &monitors::enumerate());
         }
-        play(args, &gpu, &mut host, &mut |_| false).map(|_| ())
+        play(args, &gpu, &mut host, &mut |_| false, &mut None).map(|_| ())
     })
 }
 
@@ -350,8 +365,17 @@ fn run_from_config() -> windows_core::Result<()> {
         let mut config = load_config();
         tray::init(window.hwnd());
         tray::set_visible(config.general.tray_icon);
+        carousel::configure(&config.carousel);
+        // Já passou da hora enquanto o computador estava desligado: começa pelo próximo.
+        carousel::poll(true);
+        if watch::take_reload() {
+            config = load_config();
+        }
+        // A cena que sai numa troca, até a nova ter o que mostrar.
+        let mut leaving: Option<Scene> = None;
         loop {
             if gpu.is_lost() {
+                leaving = None;
                 match recreate_gpu(&mut host) {
                     Some(fresh) => gpu = fresh,
                     None => break,
@@ -368,6 +392,7 @@ fn run_from_config() -> windows_core::Result<()> {
                 let mut on_reload = |host: &mut skinhost::SkinHost| {
                     let next = load_config();
                     tray::set_visible(next.general.tray_icon);
+                    carousel::configure(&next.carousel);
                     let monitors = monitors::enumerate();
                     host.apply(&skin_list(&next), &next.skins.favorites, &monitors);
                     let rebuild = from_config::args(&next, &monitors) != scene;
@@ -375,15 +400,28 @@ fn run_from_config() -> windows_core::Result<()> {
                     rebuild
                 };
                 match &scene {
-                    Some(args) => match play(args, &gpu, &mut host, &mut on_reload) {
+                    Some(args) => match play(args, &gpu, &mut host, &mut on_reload, &mut leaving) {
                         Ok(outcome) => outcome,
                         Err(_) if gpu.is_lost() => Outcome::GpuLost,
                         Err(e) => {
                             log(&format!("Erro: {e}"));
+                            // No carrossel, o wallpaper anterior fica na tela até o próximo abrir.
+                            if !config.carousel.enabled {
+                                leaving = None;
+                            }
+                            if leaving.is_none() {
+                                gpu.trim();
+                                desktop::refresh_wallpaper();
+                            }
+                            carousel::skip_soon();
                             idle(&gpu, &mut host, &mut on_reload)
                         }
                     },
                     None => {
+                        if leaving.take().is_some() {
+                            gpu.trim();
+                            desktop::refresh_wallpaper();
+                        }
                         log(&format!("Nenhum wallpaper escolhido; {} skin(s) na tela.", host.len()));
                         idle(&gpu, &mut host, &mut on_reload)
                     }
@@ -465,6 +503,7 @@ fn idle(gpu: &gpu::Gpu, host: &mut skinhost::SkinHost, on_reload: &mut OnReload)
         if !RUNNING.load(Ordering::SeqCst) || watch::quit_requested() {
             return Outcome::Quit;
         }
+        carousel::poll(!tray::user_paused());
         if watch::take_reload() && on_reload(host) {
             return Outcome::Reload;
         }
@@ -491,6 +530,7 @@ fn idle(gpu: &gpu::Gpu, host: &mut skinhost::SkinHost, on_reload: &mut OnReload)
             }
         };
         let wake = if failed { now + ERROR_PAUSE } else { host.next_wake(now, &[]).min(now + Duration::from_secs(1)) };
+        let wake = carousel::next_wake(now, !tray::user_paused()).map_or(wake, |at| wake.min(at));
         let timeout = wake.saturating_duration_since(Instant::now()).as_millis() as u32;
         unsafe {
             MsgWaitForMultipleObjects(None, false, timeout, QS_ALLINPUT);
@@ -512,13 +552,30 @@ fn with_media_foundation(work: impl FnOnce() -> windows_core::Result<()>) -> win
     result
 }
 
-fn render_skin(ini: &Path, out: &Path) -> windows_core::Result<()> {
+fn render_skin(ini: &Path, out: &Path, root: &Path) -> windows_core::Result<()> {
     let gpu = gpu::Gpu::new()?;
-    let mut skin =
-        kage_skins::Skin::load(ini, &skinhost::skins_root_for(ini)).map_err(|e| windows_core::Error::new(E_FAIL, e))?;
+    let mut skin = kage_skins::Skin::load(ini, root).map_err(|e| windows_core::Error::new(E_FAIL, e))?;
     let (w, h) = skins::render_to_png(&gpu, &mut skin, out)?;
     println!("Skin {} desenhada em {w}x{h}: {}", skin.config, out.display());
     Ok(())
+}
+
+/// Desenha a skin para a janela do Kage, sem pô-la na área de trabalho. Cada imagem sai como
+/// largura, altura (u32) e os pixels. Quando a janela fecha a entrada, ou o próprio Kage, acaba.
+fn preview_skin(ini: &Path) -> windows_core::Result<()> {
+    use std::io::Write;
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        std::process::exit(0);
+    });
+    let gpu = gpu::Gpu::new()?;
+    let mut skin =
+        kage_skins::Skin::load(ini, &skinhost::skins_root_for(ini)).map_err(|e| windows_core::Error::new(E_FAIL, e))?;
+    let mut out = std::io::stdout().lock();
+    skins::preview(&gpu, &mut skin, |width, height, pixels| {
+        let header = [width.to_le_bytes(), height.to_le_bytes()].concat();
+        out.write_all(&header).and_then(|_| out.write_all(pixels)).and_then(|_| out.flush()).is_ok()
+    })
 }
 
 /// Motivos de pausa em que o monitor nem aparece: não adianta atualizar skin nele.
@@ -526,11 +583,28 @@ fn hides(reason: &Reason) -> bool {
     matches!(reason, Reason::Covered | Reason::Fullscreen | Reason::Locked)
 }
 
+/// Monitor escondido cujo vídeo segue tocando em outro monitor: a imagem dele é refeita poucas
+/// vezes por segundo, para já estar no ponto certo quando a janela da frente sair. Parada, ela
+/// aparecia no ponto antigo e pulava para o atual.
+const HIDDEN_REFRESH: Duration = Duration::from_millis(250);
+
+/// Quanto a cena anterior espera pela nova antes de sair de qualquer jeito.
+const HAND_OVER_LIMIT: Duration = Duration::from_secs(5);
+
+/// Se o quadro novo da fonte vai para esta tela agora.
+fn draws(reason: &Option<Reason>, since_last: Duration) -> bool {
+    match reason {
+        None => true,
+        Some(r) => hides(r) && since_last >= HIDDEN_REFRESH,
+    }
+}
+
 fn play(
     args: &Args,
     gpu: &gpu::Gpu,
     host: &mut skinhost::SkinHost,
     on_reload: &mut OnReload,
+    leaving: &mut Option<Scene>,
 ) -> windows_core::Result<Outcome> {
     let all = monitors::enumerate();
     for m in &all {
@@ -564,7 +638,11 @@ fn play(
 
     let workerw = wait_for_workerw()?;
 
-    let mut sources: Vec<Source> = Vec::new();
+    let look_of = |file: &Path| args.looks.iter().find(|(p, _)| p == file).map(|(_, l)| *l).unwrap_or_default();
+
+    let mut opened: Vec<Option<Source>> = Vec::new();
+    // Mídia que já está na cena anterior: passa para esta e o vídeo segue de onde está.
+    let mut kept: Vec<(usize, usize)> = Vec::new();
     let mut source_files: Vec<PathBuf> = Vec::new();
     let mut index_of: HashMap<PathBuf, usize> = HashMap::new();
     let mut surfaces = Vec::new();
@@ -573,17 +651,41 @@ fn play(
         let index = match index_of.get(&key) {
             Some(&i) => i,
             None => {
-                sources.push(Source::open(gpu, file)?);
+                let index = opened.len();
+                match leaving.as_ref().and_then(|b| b.find(file, &look_of(file))) {
+                    Some(slot) => {
+                        kept.push((index, slot));
+                        opened.push(None);
+                    }
+                    None => opened.push(Some(Source::open(gpu, file)?)),
+                }
                 source_files.push(file.to_path_buf());
-                index_of.insert(key, sources.len() - 1);
-                sources.len() - 1
+                index_of.insert(key, index);
+                index
             }
         };
-        surfaces.push(surface::Surface::new(gpu, workerw, monitor, index)?);
+        surfaces.push(match leaving {
+            Some(b) if b.covers(monitor.rect) => surface::Surface::waiting(monitor, index),
+            _ => surface::Surface::new(gpu, workerw, monitor, index)?,
+        });
+    }
+
+    wait_until_ready(&opened.iter().flatten().collect::<Vec<_>>(), &mut || {
+        if let Some(before) = leaving {
+            before.tick(gpu);
+        }
+    })?;
+    // Até aqui, um arquivo que não abre deixa a cena anterior inteira com quem chamou.
+    let mut before = leaving.take();
+    for (index, slot) in kept {
+        opened[index] = before.as_mut().and_then(|b| b.take(slot));
+    }
+    let mut sources: Vec<Source> = opened.into_iter().flatten().collect();
+    if sources.len() != source_files.len() {
+        return Err(windows_core::Error::new(E_FAIL, "uma mídia da cena anterior se perdeu na troca"));
     }
 
     // "Customizar": velocidade na fonte, cores na tela.
-    let look_of = |file: &Path| args.looks.iter().find(|(p, _)| p == file).map(|(_, l)| *l).unwrap_or_default();
     for (source, file) in sources.iter_mut().zip(&source_files) {
         let look = look_of(file);
         if look != kage_core::Look::default() {
@@ -606,8 +708,6 @@ fn play(
         s.set_colors(gpu, &look_of(&source_files[s.source]))?;
     }
 
-    wait_until_ready(&sources)?;
-
     // Encaixe de cada tela; no Span o canvas é a tela virtual inteira.
     let span_canvas = layout::bounding(surfaces.iter().map(|s| s.monitor.rect));
     for s in &mut surfaces {
@@ -616,7 +716,7 @@ fn play(
             Arrangement::Span(_) => span_canvas,
             _ => s.monitor.rect,
         };
-        s.placement = layout::clip(&layout::place(size, canvas, args.mode), s.monitor.rect);
+        s.set_placement(layout::clip(&layout::place(size, canvas, args.mode), s.monitor.rect), size);
     }
 
     for (i, source) in sources.iter().enumerate() {
@@ -644,6 +744,7 @@ fn play(
     let mut watcher = watch::Watcher::new(!args.rules.apps.is_empty())?;
     let mut reasons: Vec<Option<Reason>> = vec![None; surfaces.len()];
     let mut drawn_once = vec![false; surfaces.len()];
+    let mut drawn_at = vec![Instant::now(); surfaces.len()];
     let mut paused_since: Vec<Option<Instant>> = vec![None; sources.len()];
     let mut release_now = false;
     let mut first_decision = true;
@@ -653,6 +754,7 @@ fn play(
     let deadline = args.seconds.map(|s| started + Duration::from_secs(s));
     let mut presented = 0u64;
     let mut outcome = Outcome::Quit;
+    let mut hand_over = false;
 
     while RUNNING.load(Ordering::SeqCst) {
         pump_messages();
@@ -663,15 +765,25 @@ fn play(
         if watch::take_reload() {
             if on_reload(host) {
                 outcome = Outcome::Reload;
+                hand_over = true;
                 break;
             }
             log("Configuração mudou sem mexer no wallpaper; a cena continua.");
         }
         if watcher.display_changed() {
-            // Monitor ligado, desligado ou com resolução nova: monta as telas de novo.
-            log("Os monitores mudaram; reorganizando as telas.");
-            outcome = Outcome::Reload;
-            break;
+            if gpu.is_lost() {
+                outcome = Outcome::GpuLost;
+                break;
+            }
+            // Monitor ligado, desligado ou com resolução nova: monta as telas de novo. Jogo em tela
+            // cheia também dispara este aviso sem mudar tamanho nenhum; aí cada tela continua no
+            // encaixe que já tem, e o vídeo volta de onde parou.
+            if monitors::enumerate() != all {
+                log("Os monitores mudaram; reorganizando as telas.");
+                outcome = Outcome::Reload;
+                break;
+            }
+            log("O Windows avisou de mudança de tela, mas os monitores são os mesmos; a cena continua.");
         }
         // Explorer reiniciado (instalador, travamento, Gerenciador de Tarefas): a camada atrás dos
         // ícones morre junto e as telas presas nela somem, sem erro nenhum ao apresentar quadros.
@@ -690,6 +802,11 @@ fn play(
 
         // 1. Decide quem toca, a partir da foto mais recente das janelas.
         if watcher.due(now) {
+            for s in &surfaces {
+                if s.keep_in_place(workerw)? {
+                    log(&format!("Monitor {}: a tela saiu do lugar e foi recolocada.", s.monitor.number));
+                }
+            }
             let decision = pause::evaluate(&monitor_rects, &watcher.snapshot(), &args.rules);
             for (j, reason) in decision.per_monitor.into_iter().enumerate() {
                 if first_decision || reason != reasons[j] {
@@ -704,13 +821,21 @@ fn play(
             release_now = decision.release_now;
             first_decision = false;
         }
+        let visible = !tray::user_paused() && !reasons.iter().all(|r| r.as_ref().is_some_and(hides));
+        carousel::poll(visible);
+        if let Some(before) = &mut before {
+            before.tick(gpu);
+        }
 
         // 2. Aplica nas fontes: uma fonte toca se algum monitor dela está tocando.
         for (i, source) in sources.iter_mut().enumerate() {
-            // "Pausar wallpapers" da bandeja vale para todas as telas, até tirar a marca.
+            // "Pausar wallpapers" da bandeja vale para todas as telas, até tirar a marca. Uma tela
+            // recém-montada recebe o primeiro quadro mesmo pausada: sem ele, ficaria vazia até a
+            // janela da frente sair.
             let wanted = !release_now
-                && !tray::user_paused()
-                && surfaces.iter().enumerate().any(|(j, s)| s.source == i && reasons[j].is_none());
+                && surfaces.iter().enumerate().any(|(j, s)| {
+                    s.source == i && (!drawn_once[j] || (reasons[j].is_none() && !tray::user_paused()))
+                });
             match source {
                 Source::Video(video) => {
                     let was_released = video.is_released();
@@ -774,13 +899,29 @@ fn play(
 
         // 5. Desenha o conteúdo novo. Imagem e GIF aparecem pelo menos uma vez, mesmo pausados.
         for (j, s) in surfaces.iter_mut().enumerate() {
-            let content_changed = changed[s.source] && reasons[j].is_none();
-            if drawn_once[j] && !content_changed {
+            let content_changed = changed[s.source]
+                && (!drawn_once[j] || draws(&reasons[j], now.saturating_duration_since(drawn_at[j])));
+            if drawn_once[j] && !content_changed && !s.is_fading() {
                 continue;
+            }
+            // Primeira imagem desta tela: assume a janela da cena anterior, que some aos poucos por
+            // cima da nova. Onde ninguém vê, a troca é direta.
+            if s.is_waiting()
+                && (content_changed || !matches!(sources[s.source], Source::Video(_)))
+                && let Some(before) = &mut before
+            {
+                if !reasons[j].as_ref().is_some_and(hides)
+                    && let Ok(Some(picture)) = before.snapshot(gpu, s.monitor.rect)
+                {
+                    s.fade_from(picture);
+                }
+                if let Some(screen) = before.screen(s.monitor.rect) {
+                    s.adopt(screen);
+                }
             }
             let drew = match &sources[s.source] {
                 Source::Video(video) => match video.player() {
-                    Some(player) if content_changed => {
+                    Some(player) if content_changed || s.is_fading() => {
                         s.draw_video(gpu, player)?;
                         true
                     }
@@ -797,13 +938,32 @@ fn play(
             };
             if drew {
                 drawn_once[j] = true;
+                drawn_at[j] = now;
                 presented += 1;
             }
         }
 
+        // A nova cena já tem imagem em todas as telas (ou um vídeo dela não vem): a anterior acaba.
+        if (drawn_once.iter().all(|d| *d) || started.elapsed() > HAND_OVER_LIMIT)
+            && let Some(mut old) = before.take()
+        {
+            let memory = (gpu.video_memory_mb(), private_memory_mb());
+            for s in surfaces.iter_mut().filter(|s| s.is_waiting()) {
+                if let Some(screen) = old.screen(s.monitor.rect) {
+                    s.adopt(screen);
+                }
+            }
+            let uncovers = old.uncovers();
+            drop(old);
+            if uncovers {
+                desktop::refresh_wallpaper();
+            }
+            trims.schedule(now, memory);
+        }
+
         // 6. Dorme até a próxima coisa que importa.
         let video_playing = sources.iter().any(|s| matches!(s, Source::Video(v) if v.is_playing()));
-        if video_playing {
+        if video_playing || before.is_some() || surfaces.iter().any(surface::Surface::is_fading) {
             unsafe {
                 let _ = DwmFlush();
             }
@@ -827,6 +987,9 @@ fn play(
                 wake = wake.min(t);
             }
             wake = wake.min(host.next_wake(now, &hidden));
+            if let Some(t) = carousel::next_wake(now, visible) {
+                wake = wake.min(t);
+            }
             let timeout = wake.saturating_duration_since(Instant::now()).as_millis() as u32;
             unsafe {
                 MsgWaitForMultipleObjects(None, false, timeout, QS_ALLINPUT);
@@ -840,6 +1003,15 @@ fn play(
         presented as f64 / elapsed.max(0.001)
     ));
     drop(watcher);
+    drop(before);
+    if hand_over {
+        let media = source_files.into_iter().zip(sources).map(|(file, source)| {
+            let look = look_of(&file);
+            (file, look, source)
+        });
+        *leaving = Some(Scene::new(surfaces, media.collect()));
+        return Ok(outcome);
+    }
     drop(surfaces);
     drop(sources);
     // A GPU continua para as skins e a próxima cena; a memória desta volta para o driver.
@@ -886,10 +1058,11 @@ fn arrangement_name(arrangement: &Arrangement) -> &'static str {
     }
 }
 
-/// Espera os vídeos lerem o cabeçalho para saber o tamanho de cada um.
-fn wait_until_ready(sources: &[Source]) -> windows_core::Result<()> {
+/// Espera os vídeos lerem o cabeçalho para saber o tamanho de cada um. `meanwhile` mantém viva a
+/// cena que ainda está na tela.
+fn wait_until_ready(sources: &[&Source], meanwhile: &mut dyn FnMut()) -> windows_core::Result<()> {
     let opened = Instant::now();
-    while !sources.iter().all(Source::is_ready) {
+    while !sources.iter().all(|s| s.is_ready()) {
         for source in sources {
             if let Source::Video(video) = source
                 && let Some(player) = video.player()
@@ -910,7 +1083,8 @@ fn wait_until_ready(sources: &[Source]) -> windows_core::Result<()> {
             return Err(windows_core::Error::new(E_FAIL, "o vídeo não carregou em 10 s"));
         }
         pump_messages();
-        std::thread::sleep(Duration::from_millis(10));
+        meanwhile();
+        std::thread::sleep(Duration::from_millis(5));
     }
     Ok(())
 }
@@ -1054,6 +1228,17 @@ mod tests {
             parsed.arrangement,
             Arrangement::PerScreen(vec![(1, PathBuf::from(&f[0])), (2, PathBuf::from(&f[1]))])
         );
+    }
+
+    #[test]
+    fn hidden_screens_keep_up_slowly_and_paused_ones_stay_still() {
+        let soon = Duration::from_millis(33);
+        assert!(draws(&None, soon), "à mostra, todo quadro vai para a tela");
+        for hidden in [Reason::Covered, Reason::Fullscreen] {
+            assert!(!draws(&Some(hidden.clone()), soon));
+            assert!(draws(&Some(hidden), HIDDEN_REFRESH), "escondida, acompanha de longe o outro monitor");
+        }
+        assert!(!draws(&Some(Reason::Focus), Duration::from_secs(60)), "pausada à mostra fica parada");
     }
 
     #[test]

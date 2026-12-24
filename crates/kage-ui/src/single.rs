@@ -6,8 +6,6 @@ use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 use kage_core::UiCommand;
-use slint::winit_030::WinitWindowAccessor;
-use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -72,12 +70,7 @@ pub fn hand_over(command: UiCommand) -> bool {
 
 /// Marca a janela e passa a atender os pedidos. Chamar depois que a janela do winit existe.
 pub fn install(window: &slint::Window, on_command: impl Fn(UiCommand) + 'static) {
-    let Some(hwnd) = window.with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
-        RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
-        _ => None,
-    }).flatten() else {
-        return;
-    };
+    let Some(hwnd) = crate::frame::hwnd(window) else { return };
     COMMAND_MESSAGE.set(command_message());
     ON_COMMAND.with(|c| *c.borrow_mut() = Some(Box::new(on_command)));
     unsafe {

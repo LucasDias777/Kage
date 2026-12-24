@@ -61,6 +61,9 @@ pub struct Wallpaper {
     pub path: PathBuf,
     pub kind: MediaKind,
     pub look: Look,
+    /// Onde o arquivo estava antes de vir para a pasta do Kage; é para lá que ele volta.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PathBuf>,
 }
 
 /// Como os wallpapers se distribuem pelos monitores.
@@ -318,6 +321,82 @@ pub struct Skins {
     pub hidden: Vec<String>,
 }
 
+/// Carrossel: os wallpapers da tela trocam sozinhos de tempos em tempos.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Carousel {
+    pub enabled: bool,
+    /// Tempo de cada wallpaper na tela, em segundos.
+    pub every_secs: u64,
+    /// Sorteia o próximo, sem repetir nenhum até todos passarem. Senão, segue a ordem da biblioteca.
+    pub shuffle: bool,
+    /// Só os de `chosen` entram. Sem nenhum escolhido, passam todos.
+    pub only_chosen: bool,
+    pub chosen: Vec<String>,
+    /// Quando foi a última troca (segundos desde 1970): o tempo continua contando depois de reiniciar.
+    pub changed_at: u64,
+    /// Os que já passaram nesta volta do sorteio.
+    pub seen: Vec<String>,
+}
+
+impl Default for Carousel {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            every_secs: 10 * 60,
+            shuffle: false,
+            only_chosen: false,
+            chosen: Vec::new(),
+            changed_at: 0,
+            seen: Vec::new(),
+        }
+    }
+}
+
+/// Segundos desde 1970, para o [`Carousel::changed_at`].
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Nome apresentável para um arquivo baixado: sem o endereço do site e sem os traços no lugar dos
+/// espaços. `hiccup-and-toothless-motionbgs-com` vira `Hiccup and toothless`. Um nome que já tem
+/// espaços foi escrito por alguém e fica como está.
+pub fn tidy_title(stem: &str) -> String {
+    if stem.contains(' ') || !stem.contains(['-', '_']) {
+        return stem.to_string();
+    }
+    let mut words: Vec<&str> = stem.split(['-', '_', '.']).filter(|w| !w.is_empty()).collect();
+    const SITES: [&str; 5] = ["motionbgs", "moewalls", "mylivewallpapers", "wallpaperwaifu", "desktophut"];
+    if words.last().is_some_and(|w| w.eq_ignore_ascii_case("com")) {
+        words.pop();
+    }
+    if words.len() > 1 && words.last().is_some_and(|w| SITES.iter().any(|s| w.eq_ignore_ascii_case(s))) {
+        words.pop();
+    }
+    let text = words.join(" ");
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => stem.to_string(),
+    }
+}
+
+/// Sorteio que basta para wallpapers, sem depender de crate (xorshift64).
+struct Dice(u64);
+
+impl Dice {
+    fn new(seed: u64) -> Self {
+        Self(seed | 1)
+    }
+
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % limit.max(1) as u64) as usize
+    }
+}
+
 /// Fundo da janela do Kage (diálogo "Tema").
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -345,6 +424,8 @@ pub struct General {
     pub tray_icon: bool,
     /// Procurar versão nova no GitHub (janela ao abrir, motor de tempos em tempos).
     pub check_updates: bool,
+    /// Abrir a janela no meio da tela, com o tamanho que ela tinha, em vez de onde ficou.
+    pub center_window: bool,
     /// Última versão cujas novidades a janela já mostrou.
     pub seen_version: String,
 }
@@ -359,9 +440,23 @@ impl Default for General {
             backdrops: Vec::new(),
             tray_icon: true,
             check_updates: true,
+            center_window: false,
             seen_version: String::new(),
         }
     }
+}
+
+/// Como a janela do Kage ficou por último.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowPlace {
+    /// Canto da janela, em pixels da tela.
+    pub x: i32,
+    pub y: i32,
+    /// Tamanho sem a escala do Windows, para valer igual em monitores com escalas diferentes.
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -377,7 +472,11 @@ pub struct Config {
     pub shared: Option<String>,
     pub performance: Performance,
     pub skins: Skins,
+    pub carousel: Carousel,
     pub general: General,
+    /// Tamanho e posição da janela; sem isso, ela abre no tamanho original.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowPlace>,
 }
 
 impl Default for Config {
@@ -391,7 +490,9 @@ impl Default for Config {
             shared: None,
             performance: Performance::default(),
             skins: Skins::default(),
+            carousel: Carousel::default(),
             general: General::default(),
+            window: None,
         }
     }
 }
@@ -499,26 +600,48 @@ impl Config {
             return self.library.get(existing);
         }
         self.library.push(Wallpaper {
-            title: path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+            title: path.file_stem().map(|s| tidy_title(&s.to_string_lossy())).unwrap_or_default(),
             path: path.to_path_buf(),
             kind,
             look: Look::default(),
+            origin: None,
             id: id.clone(),
         });
         self.wallpaper(&id)
     }
 
+    /// Acrescenta um arquivo que acabou de vir de `origin` para a pasta do Kage. O nome dele na
+    /// biblioteca é o de antes, mesmo que na pasta do Kage tenha ganhado um número.
+    pub fn add_moved(&mut self, path: &Path, origin: &Path) {
+        let Some(id) = self.add_file(path).map(|w| w.id.clone()) else { return };
+        if let Some(w) = self.library.iter_mut().find(|w| w.id == id) {
+            w.origin = Some(origin.to_path_buf());
+            w.title = origin.file_stem().map(|s| tidy_title(&s.to_string_lossy())).unwrap_or_default();
+        }
+    }
+
     /// Tira da biblioteca e de qualquer monitor que o use.
     pub fn remove(&mut self, id: &str) {
         self.library.retain(|w| w.id != id);
+        self.carousel.chosen.retain(|c| c != id);
+        self.carousel.seen.retain(|c| c != id);
+        self.take_off_screens(id);
+    }
+
+    /// Tira só da tela, em todos os monitores. Verdadeiro se ele estava em algum.
+    pub fn take_off_screens(&mut self, id: &str) -> bool {
+        let mut was_on_screen = false;
         for s in &mut self.screens {
             if s.wallpaper.as_deref() == Some(id) {
                 s.wallpaper = None;
+                was_on_screen = true;
             }
         }
         if self.shared.as_deref() == Some(id) {
             self.shared = None;
+            was_on_screen = true;
         }
+        was_on_screen
     }
 
     pub fn screen_wallpaper(&self, device: &str) -> Option<&str> {
@@ -597,15 +720,11 @@ impl Config {
         if self.library.is_empty() {
             return false;
         }
-        let mut state = seed | 1;
+        let mut dice = Dice::new(seed);
         let mut pick = |current: Option<&str>| -> String {
-            // xorshift64: basta para sortear sem depender de crate.
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
             let others: Vec<&Wallpaper> = self.library.iter().filter(|w| Some(w.id.as_str()) != current).collect();
             let pool = if others.is_empty() { self.library.iter().collect() } else { others };
-            pool[(state % pool.len() as u64) as usize].id.clone()
+            pool[dice.below(pool.len())].id.clone()
         };
         match self.arrangement {
             Arrangement::PerScreen => {
@@ -619,6 +738,77 @@ impl Config {
         }
         true
     }
+
+    /// Os wallpapers do carrossel, na ordem da biblioteca.
+    pub fn carousel_pool(&self) -> Vec<&Wallpaper> {
+        let c = &self.carousel;
+        let chosen: Vec<&Wallpaper> =
+            self.library.iter().filter(|w| c.only_chosen && c.chosen.contains(&w.id)).collect();
+        if chosen.is_empty() { self.library.iter().collect() } else { chosen }
+    }
+
+    /// Troca os wallpapers da tela pelos próximos do carrossel e marca a hora. Na disposição Tela,
+    /// cada monitor anda sozinho e dois não recebem o mesmo; um monitor sem wallpaper continua sem,
+    /// a não ser que nenhum tenha. `usable` deixa de fora os que não dá para abrir (arquivo que
+    /// sumiu). Falso quando não há outro para pôr no lugar.
+    pub fn next_in_carousel(&mut self, devices: &[String], seed: u64, now: u64, usable: impl Fn(&Wallpaper) -> bool) -> bool {
+        self.carousel.changed_at = now;
+        let pool: Vec<String> = self.carousel_pool().into_iter().filter(|w| usable(w)).map(|w| w.id.clone()).collect();
+        if pool.is_empty() {
+            return false;
+        }
+        let shuffle = self.carousel.shuffle;
+        let mut seen = std::mem::take(&mut self.carousel.seen);
+        seen.retain(|id| pool.contains(id));
+        let mut dice = Dice::new(seed);
+        let mut taken: Vec<String> = Vec::new();
+        let mut next = |current: Option<&str>| -> String {
+            // Sem opção melhor (só um wallpaper, ou mais monitores que wallpapers), repete.
+            let fresh = |id: &String, taken: &[String]| Some(id.as_str()) != current && !taken.contains(id);
+            let at = current.and_then(|c| pool.iter().position(|p| p == c));
+            let chosen = if shuffle {
+                if let Some(c) = current
+                    && at.is_some()
+                    && !seen.iter().any(|s| s == c)
+                {
+                    seen.push(c.to_string());
+                }
+                let mut left: Vec<&String> = pool.iter().filter(|id| fresh(id, &taken) && !seen.contains(id)).collect();
+                if left.is_empty() {
+                    // Todos já passaram: começa outra volta.
+                    seen.clear();
+                    left = pool.iter().filter(|id| fresh(id, &taken)).collect();
+                }
+                if left.is_empty() { None } else { Some(left[dice.below(left.len())].clone()) }
+            } else {
+                let start = at.map_or(0, |i| i + 1);
+                (0..pool.len()).map(|step| &pool[(start + step) % pool.len()]).find(|id| fresh(id, &taken)).cloned()
+            };
+            let id = chosen.unwrap_or_else(|| current.map_or_else(|| pool[0].clone(), str::to_string));
+            taken.push(id.clone());
+            if shuffle && !seen.contains(&id) {
+                seen.push(id.clone());
+            }
+            id
+        };
+        let before = (self.screens.clone(), self.shared.clone());
+        match self.arrangement {
+            Arrangement::PerScreen => {
+                let empty = devices.iter().all(|d| self.screen_wallpaper(d).is_none());
+                let picks: Vec<(String, String)> = devices
+                    .iter()
+                    .filter(|d| empty || self.screen_wallpaper(d).is_some())
+                    .map(|d| (d.clone(), next(self.screen_wallpaper(d))))
+                    .collect();
+                for (device, id) in picks {
+                    self.assign(&device, Some(&id));
+                }
+            }
+            _ => self.shared = Some(next(self.shared.as_deref())),
+        }
+        self.carousel.seen = seen;
+        before != (self.screens.clone(), self.shared.clone())
+    }
 }
 
 /// Identificador estável a partir do caminho (o mesmo arquivo não entra duas vezes).
@@ -631,6 +821,95 @@ pub fn wallpaper_id(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn with_library(names: &[&str]) -> (Config, Vec<String>) {
+        let mut cfg = Config::default();
+        let ids = names.iter().map(|n| cfg.add_file(Path::new(&format!("C:/w/{n}.mp4"))).unwrap().id.clone()).collect();
+        (cfg, ids)
+    }
+
+    #[test]
+    fn carousel_walks_the_library_and_monitors_never_match() {
+        let (mut cfg, ids) = with_library(&["a", "b", "c", "d"]);
+        let devices = ["A".to_string(), "B".to_string()];
+        assert!(cfg.next_in_carousel(&devices, 1, 100, |_| true), "sem nada na tela, começa");
+        assert_eq!(cfg.carousel.changed_at, 100);
+        let on = |cfg: &Config| devices.iter().map(|d| ids.iter().position(|i| Some(i.as_str()) == cfg.screen_wallpaper(d)).unwrap()).collect::<Vec<_>>();
+        assert_eq!(on(&cfg), [0, 1]);
+        let mut passed = std::collections::HashSet::new();
+        for _ in 0..4 {
+            cfg.next_in_carousel(&devices, 1, 0, |_| true);
+            let now = on(&cfg);
+            assert_ne!(now[0], now[1], "dois monitores com o mesmo wallpaper");
+            passed.extend(now);
+        }
+        assert_eq!(passed.len(), 4, "todos passam");
+        // Monitor deixado sem wallpaper continua sem.
+        cfg.assign("B", None);
+        cfg.next_in_carousel(&devices, 1, 0, |_| true);
+        assert_eq!(cfg.screen_wallpaper("B"), None);
+    }
+
+    #[test]
+    fn carousel_shuffles_without_repeating_until_all_pass() {
+        let (mut cfg, ids) = with_library(&["a", "b", "c", "d", "e"]);
+        cfg.arrangement = Arrangement::Span;
+        cfg.carousel.shuffle = true;
+        cfg.shared = Some(ids[2].clone());
+        for round in 0..20u64 {
+            let mut passed = vec![cfg.shared.clone().unwrap()];
+            let steps = if round == 0 { 4 } else { 5 };
+            for step in 0..steps {
+                let before = cfg.shared.clone();
+                assert!(cfg.next_in_carousel(&[], round * 31 + step + 7, 0, |_| true));
+                assert_ne!(cfg.shared, before, "nunca o mesmo duas vezes seguidas");
+                passed.push(cfg.shared.clone().unwrap());
+            }
+            if round == 0 {
+                passed.sort();
+                passed.dedup();
+                assert_eq!(passed.len(), 5, "a primeira volta passa por todos");
+            }
+        }
+    }
+
+    #[test]
+    fn carousel_uses_only_the_chosen_and_skips_missing_files() {
+        let (mut cfg, ids) = with_library(&["a", "b", "c", "d"]);
+        cfg.arrangement = Arrangement::Duplicate;
+        cfg.carousel.only_chosen = true;
+        assert_eq!(cfg.carousel_pool().len(), 4, "sem nenhum escolhido, passam todos");
+        cfg.carousel.chosen = vec![ids[3].clone(), ids[1].clone()];
+        cfg.shared = Some(ids[0].clone());
+        let mut order = Vec::new();
+        for _ in 0..4 {
+            cfg.next_in_carousel(&[], 1, 0, |_| true);
+            order.push(cfg.shared.clone().unwrap());
+        }
+        assert_eq!(order, [&ids[1], &ids[3], &ids[1], &ids[3]].map(|i| i.clone()));
+        // Um dos escolhidos sumiu do disco: não há outro para pôr no lugar.
+        let gone = ids[1].clone();
+        assert!(!cfg.next_in_carousel(&[], 1, 5, |w| w.id != gone));
+        assert_eq!((cfg.shared.as_ref(), cfg.carousel.changed_at), (Some(&ids[3]), 5), "marca a hora para não insistir");
+        cfg.remove(&ids[3]);
+        assert_eq!(cfg.carousel.chosen, [ids[1].clone()]);
+        assert!(!Config::default().next_in_carousel(&["A".into()], 1, 0, |_| true), "biblioteca vazia");
+    }
+
+    #[test]
+    fn downloaded_names_become_titles() {
+        for (stem, title) in [
+            ("hiccup-and-toothless-motionbgs-com", "Hiccup and toothless"),
+            ("lonely-angel-moewalls-com", "Lonely angel"),
+            ("Chuva_na_janela", "Chuva na janela"),
+            ("1764666864", "1764666864"),
+            ("Meu vídeo - final_v2", "Meu vídeo - final_v2"),
+            ("motionbgs-com", "Motionbgs"),
+            ("---", "---"),
+        ] {
+            assert_eq!(tidy_title(stem), title);
+        }
+    }
 
     #[test]
     fn random_wallpaper_changes_what_is_on_screen() {
@@ -702,6 +981,29 @@ mod tests {
         assert!(cfg.library.is_empty());
         assert_eq!(cfg.screen_wallpaper(r"\\.\DISPLAY2"), None);
         assert_eq!(cfg.shared, None);
+    }
+
+    #[test]
+    fn taking_off_the_screens_keeps_it_in_the_library() {
+        let mut cfg = Config::default();
+        let id = cfg.add_file(Path::new(r"C:\a.mp4")).unwrap().id.clone();
+        assert!(!cfg.take_off_screens(&id));
+        cfg.assign("A", Some(&id));
+        assert!(cfg.take_off_screens(&id));
+        assert_eq!((cfg.library.len(), cfg.screen_wallpaper("A")), (1, None));
+    }
+
+    #[test]
+    fn a_moved_file_remembers_where_it_came_from() {
+        let mut cfg = Config::default();
+        cfg.add_moved(Path::new(r"C:\Kage\Biblioteca\Chuva (2).mp4"), Path::new(r"D:\Wallpaper\Chuva.mp4"));
+        let back: Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(back.library[0].origin.as_deref(), Some(Path::new(r"D:\Wallpaper\Chuva.mp4")));
+        assert_eq!(back.library[0].title, "Chuva", "o nome é o de antes, sem o número");
+        // Quem já usava o Kage não tem a origem guardada, e o arquivo continua abrindo.
+        let old: Config = serde_json::from_str(r#"{ "library": [ { "id": "1", "path": "C:\\v.mp4" } ] }"#).unwrap();
+        assert_eq!(old.library[0].origin, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("origin"));
     }
 
     #[test]

@@ -1,0 +1,215 @@
+// Configurações > Geral > Janela do Kage: como a janela abre, com um desenho de cada jeito, e o
+// tamanho de agora com os botões que mexem nele.
+
+import { Theme, MonitorItem, WindowSpot, Search } from "theme.slint";
+import { Icon, SecondaryButton } from "controls.slint";
+
+// O Kage em miniatura: faixa de cima, menu à esquerda e os cards.
+component MiniWindow inherits Rectangle {
+    in property <bool> lit;
+    property <length> top: 5px;
+    property <length> side: self.width * 0.2;
+    property <length> card: (self.width - self.side - 4 * 3px) / 3;
+    background: Theme.solid;
+    border-radius: 3px;
+    clip: true;
+    Rectangle {
+        x: 0;
+        y: root.top;
+        width: root.side;
+        height: parent.height - root.top;
+        background: Theme.selected;
+    }
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: root.top;
+        background: root.lit ? Theme.accent : Theme.control-hover;
+    }
+    for i in 6: Rectangle {
+        x: root.side + 3px + Math.mod(i, 3) * (root.card + 3px);
+        y: root.top + 3px + Math.floor(i / 3) * (self.height + 3px);
+        width: root.card;
+        height: (parent.height - root.top - 9px) / 2;
+        border-radius: 1px;
+        background: root.lit ? Theme.accent-soft : Theme.control;
+    }
+    Rectangle {
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: root.lit ? Theme.accent-text : #ffffff60;
+    }
+}
+
+// Um jeito de abrir: o monitor com o wallpaper dele e o Kage no lugar em que apareceria.
+component OpeningTile inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <MonitorItem> monitor;
+    // Canto e tamanho da janela, em frações do monitor.
+    in property <float> part-x;
+    in property <float> part-y;
+    in property <float> part-w;
+    in property <float> part-h;
+    callback clicked;
+    property <float> ratio: root.monitor.h > 0 ? root.monitor.w / root.monitor.h : 16 / 9;
+    accessible-role: radio-button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    width: 212px;
+    height: 156px;
+    border-radius: 6px;
+    background: root.selected ? Theme.selected : (touch.has-hover ? Theme.control-hover : Theme.control);
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? Theme.accent-text : Theme.control-stroke;
+    screen := Rectangle {
+        width: Math.min(188px, 106px * root.ratio);
+        height: self.width / root.ratio;
+        x: (parent.width - self.width) / 2;
+        y: 12px + (106px - self.height) / 2;
+        border-radius: 4px;
+        clip: true;
+        background: Theme.preview;
+        if root.monitor.has-thumb: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.monitor.thumb;
+            image-fit: cover;
+        }
+        Rectangle { background: root.selected ? #00000050 : #00000090; }
+        MiniWindow {
+            x: root.part-x * parent.width;
+            y: root.part-y * parent.height;
+            width: root.part-w * parent.width;
+            height: root.part-h * parent.height;
+            lit: root.selected;
+            animate x, y, width, height { duration: 180ms; easing: ease-out; }
+        }
+    }
+    HorizontalLayout {
+        y: 120px;
+        height: 32px;
+        alignment: center;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 14px;
+                height: 14px;
+                border-radius: 7px;
+                border-width: root.selected ? 4px : 1px;
+                border-color: root.selected ? Theme.accent-text : Theme.muted;
+            }
+        }
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component WindowCard inherits Rectangle {
+    // 0 onde ficou, 1 no meio da tela.
+    in property <int> opening;
+    in property <WindowSpot> spot;
+    in property <[MonitorItem]> monitors;
+    in property <string> size;
+    in property <string> default-size;
+    in property <bool> maximized;
+    callback set-opening(int);
+    callback center();
+    callback reset();
+    property <bool> found: Search.settings == "" || Search.matches("Janela do Kage: onde a janela abre, onde eu deixei, no meio da tela. Tamanho e posição, centralizar agora, voltar ao padrão, restaurar", Search.settings);
+    visible: root.found;
+    min-height: root.found ? 188px : 0px;
+    max-height: root.found ? 10000px : 0px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    border-radius: 4px;
+    HorizontalLayout {
+        padding: 16px;
+        padding-left: 18px;
+        spacing: 18px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 2px;
+            Icon {
+                width: 20px;
+                height: 20px;
+                source: @image-url("icons/app-window.svg");
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Text {
+                text: "Onde a janela abre";
+                color: Theme.text;
+                font-size: 14px;
+            }
+            Text {
+                text: root.opening == 1 ? "No meio da tela, com o último tamanho que você deixou." : "No mesmo lugar e com o mesmo tamanho que você deixou.";
+                color: Theme.secondary;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            Rectangle { vertical-stretch: 1; }
+            Text {
+                text: root.maximized ? "Maximizada" : root.size;
+                color: Theme.text;
+                font-size: 22px;
+                font-weight: 600;
+            }
+            Text {
+                text: !root.maximized && root.size == root.default-size ? "Tamanho atual, igual ao padrão" : "Tamanho atual · o padrão é " + root.default-size;
+                color: Theme.secondary;
+                font-size: 12px;
+            }
+            Rectangle { height: 12px; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                SecondaryButton {
+                    icon: @image-url("icons/crosshair.svg");
+                    text: "Centralizar agora";
+                    enabled: !root.maximized;
+                    clicked => { root.center(); }
+                }
+                SecondaryButton {
+                    icon: @image-url("icons/rotate-ccw.svg");
+                    text: "Voltar ao padrão";
+                    clicked => { root.reset(); }
+                }
+            }
+        }
+        OpeningTile {
+            label: "Onde eu deixei";
+            selected: root.opening == 0;
+            monitor: root.monitors[root.spot.monitor];
+            part-x: root.spot.x;
+            part-y: root.spot.y;
+            part-w: root.spot.w;
+            part-h: root.spot.h;
+            clicked => { root.set-opening(0); }
+        }
+        OpeningTile {
+            label: "No meio da tela";
+            selected: root.opening == 1;
+            monitor: root.monitors[root.spot.monitor];
+            part-x: root.spot.center-x;
+            part-y: root.spot.center-y;
+            part-w: root.spot.w;
+            part-h: root.spot.h;
+            clicked => { root.set-opening(1); }
+        }
+    }
+}

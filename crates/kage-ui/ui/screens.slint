@@ -1,0 +1,429 @@
+// As telas de escolha: o que vai para a tela, como, e o mapa dos monitores com a prévia.
+import { Theme, MonitorItem } from "theme.slint";
+import { Icon, PrimaryButton, SecondaryButton, Segmented, ToggleSwitch, Dialog } from "controls.slint";
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> strong;
+    in property <length> limit: 400px;
+    width: Math.min(row.preferred-width, root.limit);
+    height: 22px;
+    border-radius: 4px;
+    background: root.strong ? Theme.accent : #0b0f13c8;
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Icon {
+                width: 12px;
+                height: 12px;
+                source: root.icon;
+                colorize: #ffffff;
+            }
+        }
+        Text {
+            text: root.text;
+            color: #ffffff;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// Monitores na proporção e no lugar reais. mode: 0 um em cada, 1 o mesmo em todos, 2 um atravessando.
+component MonitorBoard inherits Rectangle {
+    in property <[MonitorItem]> monitors;
+    in property <float> map-x;
+    in property <float> map-y;
+    in property <float> map-w: 1;
+    in property <float> map-h: 1;
+    in property <int> selected: -1;
+    in property <int> mode;
+    in property <image> picture;
+    in property <bool> incoming;
+    in property <bool> skin;
+    callback select(int);
+    property <float> scale: Math.min(self.width / 1px / root.map-w, self.height / 1px / root.map-h);
+    property <length> left: (self.width - root.map-w * self.scale * 1px) / 2;
+    property <length> top: (self.height - root.map-h * self.scale * 1px) / 2;
+    for m[i] in root.monitors: tile := Rectangle {
+        property <bool> gets: root.incoming && (root.mode != 0 || i == root.selected);
+        property <bool> lit: root.skin ? m.marked : root.mode != 0 || i == root.selected;
+        accessible-role: button;
+        accessible-label: m.label + ": " + m.wallpaper-title;
+        accessible-action-default => { root.select(i); }
+        x: root.left + (m.x - root.map-x) * root.scale * 1px + 3px;
+        y: root.top + (m.y - root.map-y) * root.scale * 1px + 3px;
+        width: m.w * root.scale * 1px - 6px;
+        height: m.h * root.scale * 1px - 6px;
+        border-radius: 6px;
+        clip: true;
+        background: Theme.preview;
+        if root.mode == 2 && (root.incoming || m.has-thumb): Image {
+            x: (root.map-x - m.x) * root.scale * 1px;
+            y: (root.map-y - m.y) * root.scale * 1px;
+            width: root.map-w * root.scale * 1px;
+            height: root.map-h * root.scale * 1px;
+            source: root.incoming ? root.picture : m.thumb;
+            image-fit: cover;
+        }
+        if root.mode != 2 && (tile.gets || m.has-thumb): Image {
+            width: parent.width;
+            height: parent.height;
+            source: tile.gets ? root.picture : m.thumb;
+            image-fit: cover;
+        }
+        if !root.incoming && !root.skin && !m.has-thumb: Text {
+            text: "Sem wallpaper";
+            color: #8b939b;
+        }
+        if root.skin && m.marked: Image {
+            width: parent.width * 0.44;
+            height: parent.height * 0.44;
+            y: parent.height * 0.4 - self.height / 2;
+            source: root.picture;
+            image-fit: contain;
+        }
+        if root.skin && !m.marked: Rectangle { background: #00000078; }
+        Chip {
+            x: 8px;
+            y: 8px;
+            text: m.number;
+            strong: parent.lit;
+        }
+        Chip {
+            x: parent.width - self.width - 8px;
+            y: 8px;
+            text: m.w + " × " + m.h;
+        }
+        if root.skin: Chip {
+            x: 8px;
+            y: parent.height - 30px;
+            icon: m.marked ? @image-url("icons/check.svg") : @image-url("icons/power.svg");
+            text: m.marked ? "Ligada" : "Desligada";
+            strong: m.marked;
+        }
+        if m.primary: Chip {
+            x: parent.width - self.width - 8px;
+            y: parent.height - 30px;
+            icon: @image-url("icons/house.svg");
+            text: "Principal";
+        }
+        Rectangle {
+            border-radius: 6px;
+            border-width: parent.lit || hover.has-hover ? 2px : 1px;
+            border-color: parent.lit || hover.has-hover ? Theme.accent-text : #ffffff40;
+            background: hover.has-hover ? #ffffff10 : transparent;
+        }
+        hover := TouchArea { clicked => { root.select(i); } }
+    }
+}
+
+component Card inherits Rectangle {
+    in property <image> picture;
+    in property <bool> contain;
+    in property <string> name;
+    in property <string> note;
+    height: 78px;
+    border-radius: 4px;
+    background: Theme.dialog-card;
+    HorizontalLayout {
+        padding: 10px;
+        padding-right: 14px;
+        spacing: 14px;
+        Rectangle {
+            width: 104px;
+            border-radius: 4px;
+            clip: true;
+            background: Theme.preview;
+            Image {
+                x: root.contain ? 6px : 0px;
+                y: root.contain ? 6px : 0px;
+                width: parent.width - 2 * self.x;
+                height: parent.height - 2 * self.y;
+                source: root.picture;
+                image-fit: root.contain ? ImageFit.contain : ImageFit.cover;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.name;
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.note;
+                color: Theme.secondary;
+                font-size: 13px;
+                overflow: elide;
+            }
+        }
+        @children
+    }
+}
+
+component Option inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> note;
+    height: 52px;
+    border-radius: 4px;
+    background: Theme.dialog-card;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Icon { source: root.icon; }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 10px;
+            Text {
+                text: root.text;
+                color: Theme.text;
+                font-size: 14px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.note;
+                color: Theme.secondary;
+                font-size: 13px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            HorizontalLayout {
+                alignment: end;
+                spacing: 14px;
+                @children
+            }
+        }
+    }
+}
+
+// Um wallpaper para a tela.
+export component UseDialog inherits Rectangle {
+    in property <image> picture;
+    in property <string> name;
+    in property <[MonitorItem]> monitors;
+    in property <float> map-x;
+    in property <float> map-y;
+    in property <float> map-w;
+    in property <float> map-h;
+    // 0 um monitor, 1 repetir em todos, 2 atravessar todos.
+    in-out property <int> mode;
+    in-out property <int> selected;
+    callback use();
+    callback close();
+    width: 640px;
+    height: box.preferred-height;
+    box := Dialog {
+        dialog-width: 640px;
+        title: "Usar wallpaper";
+        secondary-text: "Cancelar";
+        secondary => { root.close(); }
+        primary-icon: @image-url("icons/monitor-check.svg");
+        primary-text: root.mode == 0 ? "Usar no monitor " + root.monitors[root.selected].number : "Usar em todos";
+        primary => { root.use(); }
+        Card {
+            picture: root.picture;
+            name: root.name;
+            note: root.mode == 0 ? "Clique no monitor onde ele vai ficar." : root.mode == 1 ? "O mesmo wallpaper em cada monitor." : "Um wallpaper só, atravessando os monitores.";
+        }
+        Segmented {
+            icons: [@image-url("icons/monitor.svg"), @image-url("icons/copy.svg"), @image-url("icons/maximize.svg")];
+            options: ["Um monitor", "Repetir em todos", "Atravessar todos"];
+            selected <=> root.mode;
+        }
+        MonitorBoard {
+            height: 214px;
+            monitors: root.monitors;
+            map-x: root.map-x;
+            map-y: root.map-y;
+            map-w: root.map-w;
+            map-h: root.map-h;
+            mode: root.mode;
+            selected: root.selected;
+            picture: root.picture;
+            incoming: true;
+            select(i) => {
+                root.selected = i;
+                root.mode = 0;
+            }
+        }
+    }
+}
+
+// Telas de uma skin.
+export component SkinScreensDialog inherits Rectangle {
+    in property <image> picture;
+    in property <string> name;
+    in property <int> on;
+    in property <int> max;
+    in property <[MonitorItem]> monitors;
+    in property <float> map-x;
+    in property <float> map-y;
+    in property <float> map-w;
+    in property <float> map-h;
+    callback select(int);
+    callback setup();
+    callback close();
+    width: 640px;
+    height: box.preferred-height;
+    box := Dialog {
+        dialog-width: 640px;
+        title: "Escolha as telas";
+        secondary-icon: @image-url("icons/settings.svg");
+        secondary-text: "Configurar a skin";
+        secondary => { root.setup(); }
+        primary-text: "Concluir";
+        primary => { root.close(); }
+        Card {
+            picture: root.picture;
+            contain: true;
+            name: root.name;
+            note: "Clique numa tela para ligar ou desligar.";
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: root.on + " de " + root.max;
+                    color: root.on >= root.max ? Theme.accent-text : Theme.text;
+                    font-size: 17px;
+                    font-weight: 600;
+                    horizontal-alignment: right;
+                }
+                Text {
+                    text: "skins ligadas";
+                    color: Theme.secondary;
+                    font-size: 12px;
+                }
+            }
+        }
+        MonitorBoard {
+            height: 214px;
+            monitors: root.monitors;
+            map-x: root.map-x;
+            map-y: root.map-y;
+            map-w: root.map-w;
+            map-h: root.map-h;
+            skin: true;
+            picture: root.picture;
+            select(i) => { root.select(i); }
+        }
+    }
+}
+
+// Botão dos monitores no alto: o que está em cada um agora.
+export component MonitorsDialog inherits Rectangle {
+    in property <[MonitorItem]> monitors;
+    in property <float> map-x;
+    in property <float> map-y;
+    in property <float> map-w;
+    in property <float> map-h;
+    // 0 um em cada, 1 repetir em todos, 2 atravessar todos.
+    in property <int> mode;
+    in property <int> selected;
+    in-out property <bool> ask;
+    in-out property <bool> carousel-on;
+    in property <string> carousel-note;
+    property <MonitorItem> now: root.monitors[root.mode == 0 ? root.selected : 0];
+    callback set-mode(int);
+    callback select(int);
+    callback set-ask(bool);
+    callback set-carousel(bool);
+    callback open-carousel();
+    callback swap();
+    callback tune(string);
+    callback clear();
+    callback close();
+    width: 640px;
+    height: box.preferred-height;
+    box := Dialog {
+        dialog-width: 640px;
+        title: "Monitores";
+        secondary-icon: @image-url("icons/x.svg");
+        secondary-text: root.now.wallpaper-id == "" ? "" : root.mode == 0 ? "Tirar do monitor " + root.now.number : "Tirar de todos";
+        secondary => { root.clear(); }
+        primary-text: "Concluir";
+        primary => { root.close(); }
+        if root.monitors.length > 1: Segmented {
+            icons: [@image-url("icons/monitor.svg"), @image-url("icons/copy.svg"), @image-url("icons/maximize.svg")];
+            options: ["Um em cada", "Repetir em todos", "Atravessar todos"];
+            selected: root.mode;
+            changed(v) => { root.set-mode(v); }
+        }
+        MonitorBoard {
+            height: 214px;
+            monitors: root.monitors;
+            map-x: root.map-x;
+            map-y: root.map-y;
+            map-w: root.map-w;
+            map-h: root.map-h;
+            mode: root.mode;
+            selected: root.selected;
+            select(i) => { root.select(i); }
+        }
+        Card {
+            picture: root.now.thumb;
+            name: root.now.wallpaper-title;
+            note: root.mode == 0 ? "No monitor " + root.now.number : root.mode == 1 ? "Em todos os monitores" : "Atravessando todos os monitores";
+            VerticalLayout {
+                alignment: center;
+                SecondaryButton {
+                    icon: @image-url("icons/image.svg");
+                    text: root.now.wallpaper-id == "" ? "Escolher" : "Trocar";
+                    clicked => { root.swap(); }
+                }
+            }
+            if root.now.wallpaper-id != "": VerticalLayout {
+                alignment: center;
+                SecondaryButton {
+                    icon: @image-url("icons/sliders-vertical.svg");
+                    text: "Customizar";
+                    clicked => { root.tune(root.now.wallpaper-id); }
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            Option {
+                icon: @image-url("icons/gallery-horizontal-end.svg");
+                text: "Carrossel";
+                note: root.carousel-note;
+                SecondaryButton {
+                    icon: @image-url("icons/sliders-horizontal.svg");
+                    text: "Configurar";
+                    clicked => { root.open-carousel(); }
+                }
+                ToggleSwitch {
+                    checked <=> root.carousel-on;
+                    toggled(v) => { root.set-carousel(v); }
+                }
+            }
+            if root.monitors.length > 1: Option {
+                icon: @image-url("icons/mouse-pointer-click.svg");
+                text: "Perguntar o monitor ao escolher um wallpaper";
+                ToggleSwitch {
+                    checked <=> root.ask;
+                    toggled(v) => { root.set-ask(v); }
+                }
+            }
+        }
+    }
+}

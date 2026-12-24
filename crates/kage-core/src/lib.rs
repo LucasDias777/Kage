@@ -6,6 +6,7 @@
 //! recarrega na hora, sem ficar conferindo o arquivo.
 
 mod config;
+pub mod library;
 mod monitor_id;
 pub mod release;
 

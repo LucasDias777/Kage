@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows_core::BOOL;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
     /// Número exibido ao usuário, a partir de 1, na ordem do Windows (\\.\DISPLAY1, 2...).
     pub number: usize,

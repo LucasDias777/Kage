@@ -1,7 +1,7 @@
 //! Tipos de mídia aceitos e a fonte aberta de cada wallpaper.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows_core::Result;
 
@@ -63,6 +63,12 @@ impl Source {
     }
 }
 
+/// Quanto esperar o vídeo chegar ao ponto em que parou. Passou disso (arquivo que não aceita
+/// salto), toca de onde estiver, para não ficar parado para sempre.
+const SEEK_LIMIT: Duration = Duration::from_secs(5);
+/// Folga ao comparar tempos de quadro: menos de meio quadro a 120 por segundo.
+const FRAME_SLACK: f64 = 0.004;
+
 /// Vídeo que pode soltar o decodificador quando fica muito tempo pausado e voltar de onde parou.
 pub struct VideoSource {
     path: PathBuf,
@@ -70,7 +76,11 @@ pub struct VideoSource {
     size: Option<(u32, u32)>,
     playing: bool,
     start_pending: bool,
-    resume_at: f64,
+    /// Tempo do último quadro que foi para a tela, em segundos.
+    shown_at: f64,
+    /// Ponto a retomar depois de reabrir; fica até o quadro dele aparecer.
+    resume_at: Option<f64>,
+    resumed: Instant,
     /// Velocidade escolhida no "Customizar" (1 = normal).
     pub rate: f64,
 }
@@ -83,7 +93,9 @@ impl VideoSource {
             size: None,
             playing: false,
             start_pending: false,
-            resume_at: 0.0,
+            shown_at: 0.0,
+            resume_at: None,
+            resumed: Instant::now(),
             rate: 1.0,
         })
     }
@@ -109,7 +121,7 @@ impl VideoSource {
     }
 
     pub fn resume_position(&self) -> f64 {
-        self.resume_at
+        self.resume_at.unwrap_or(self.shown_at)
     }
 
     pub fn set_playing(&mut self, gpu: &Gpu, play: bool) -> Result<()> {
@@ -137,13 +149,12 @@ impl VideoSource {
         if self.playing {
             return false;
         }
-        match self.player.take() {
-            Some(player) => {
-                self.resume_at = player.position();
-                true
-            }
-            None => false,
+        if self.player.take().is_none() {
+            return false;
         }
+        // Coberto de novo antes de chegar ao ponto anterior: ele continua valendo.
+        self.resume_at.get_or_insert(self.shown_at);
+        true
     }
 
     /// Avança a fonte. Devolve true quando há quadro novo para desenhar.
@@ -156,18 +167,33 @@ impl VideoSource {
             if self.size.is_none() {
                 self.size = player.video_size();
             }
-            if self.resume_at > 0.0 {
-                player.seek(self.resume_at)?;
-                self.resume_at = 0.0;
+            if let Some(at) = self.resume_at.filter(|at| *at > 0.0) {
+                player.seek(at)?;
             }
             player.play()?;
             if self.rate != 1.0 {
                 player.set_rate(self.rate)?;
             }
             self.start_pending = false;
+            self.resumed = Instant::now();
         }
-        Ok(self.playing && !self.start_pending && player.has_new_frame())
+        if !self.playing || self.start_pending {
+            return Ok(false);
+        }
+        let Some(time) = player.new_frame() else { return Ok(false) };
+        // Reaberto, o vídeo entrega o começo do arquivo até o salto terminar. Mostrar esse quadro
+        // fazia a imagem ir e voltar, como se encaixasse de novo: a tela continua com o último.
+        if before_resume(self.resume_at, time) && self.resumed.elapsed() < SEEK_LIMIT {
+            return Ok(false);
+        }
+        self.resume_at = None;
+        self.shown_at = time;
+        Ok(true)
     }
+}
+
+fn before_resume(resume_at: Option<f64>, time: f64) -> bool {
+    resume_at.is_some_and(|at| time + FRAME_SLACK < at)
 }
 
 impl AnimatedGif {
@@ -183,6 +209,15 @@ impl AnimatedGif {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_before_the_resume_point_stay_off_the_screen() {
+        assert!(before_resume(Some(7.1), 0.0), "o começo do arquivo não aparece");
+        assert!(before_resume(Some(7.1), 7.066));
+        assert!(!before_resume(Some(7.1), 7.1), "o mesmo quadro que já estava na tela");
+        assert!(!before_resume(Some(7.1), 7.133));
+        assert!(!before_resume(None, 0.0), "primeira abertura ou volta ao começo do laço");
+    }
 
     #[test]
     fn detects_kind_by_extension_ignoring_case() {

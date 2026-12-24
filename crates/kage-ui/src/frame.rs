@@ -7,13 +7,32 @@ use std::time::{Duration, Instant};
 
 use slint::winit_030::WinitWindowAccessor;
 use slint::winit_030::winit::platform::windows::WindowExtWindows;
+use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::window::ResizeDirection;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
 
 /// Intervalo padrão do Windows para dois cliques.
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 
 thread_local! {
     static LAST_TITLE_PRESS: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// A janela no Windows; `None` antes de o winit criar.
+pub fn hwnd(window: &slint::Window) -> Option<HWND> {
+    window
+        .with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
+            _ => None,
+        })
+        .flatten()
+}
+
+/// Maximizada agora, pelo Windows. O `is_maximized` do Slint só muda depois do aviso de tamanho, e
+/// quem lê durante o aviso fica com o estado anterior.
+pub fn is_maximized(window: &slint::Window) -> bool {
+    hwnd(window).is_some_and(|hwnd| unsafe { IsZoomed(hwnd) }.as_bool())
 }
 
 /// Sombra em volta da janela, como a das janelas com moldura.
