@@ -8,6 +8,8 @@ export struct WallpaperItem {
     kind: string,
     thumb: image,
     has-thumb: bool,
+    // A foto existe e está sendo aberta.
+    waiting: bool,
     in-use: bool,
 }
 
@@ -33,6 +35,7 @@ export struct SkinCard {
     suite: string,
     preview: image,
     has-preview: bool,
+    waiting: bool,
     // "Tela 1 · Tela 2"; vazio quando desligada.
     screens: string,
     active: bool,
@@ -74,6 +77,20 @@ export struct CarouselItem {
 export struct NavCount {
     label: string,
     count: int,
+    // Qual dos ícones da aba Skins.
+    icon: int,
+}
+
+// Uma opção que a própria skin oferece (a cidade do clima, a data da contagem).
+export struct SkinChoice {
+    name: string,
+    label: string,
+    help: string,
+    // 0 texto, 1 lista, 2 ligar e desligar.
+    kind: int,
+    value: string,
+    labels: [string],
+    picked: int,
 }
 
 export struct BackdropItem {
@@ -114,6 +131,13 @@ export global Pointer {
     in property <int> presses;
     in property <length> x;
     in property <length> y;
+}
+
+// Ícones que se repetem em cada card, prontos no tamanho da tela (main.rs): SVG é desenhado de novo a
+// cada quadro, e com dezenas à vista a rolagem sentia.
+export global Drawn {
+    in property <image> options;
+    in property <image> star;
 }
 
 // Busca nas configurações: os cartões se escondem sozinhos quando o texto não é deles.

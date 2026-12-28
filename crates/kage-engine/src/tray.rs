@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
-use kage_core::UiCommand;
+use kage_core::{UiCommand, t, tf};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
@@ -165,7 +165,7 @@ fn notify(action: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE, extra: impl Fn
         hIcon: icon.unwrap_or_default(),
         ..Default::default()
     };
-    let tip = if user_paused() { "Kage (pausado)" } else { "Kage" };
+    let tip = if user_paused() { t("Kage (pausado)") } else { "Kage" };
     copy_text(&mut data.szTip, tip);
     extra(&mut data);
     unsafe { Shell_NotifyIconW(action, &data) }.as_bool()
@@ -309,8 +309,8 @@ fn show_balloon() {
     notify(NIM_MODIFY, |data| {
         data.uFlags |= NIF_INFO;
         data.dwInfoFlags = NIIF_INFO;
-        copy_text(&mut data.szInfoTitle, &format!("Kage {version} disponível"));
-        copy_text(&mut data.szInfo, "Clique para ver o que muda e atualizar.");
+        copy_text(&mut data.szInfoTitle, &tf("Kage {} disponível", &[&version]));
+        copy_text(&mut data.szInfo, t("Clique para ver o que muda e atualizar."));
     });
 }
 
@@ -324,14 +324,14 @@ fn ask_window(ui: HWND, command: UiCommand) {
 
 fn update_item() -> (MENU_ITEM_FLAGS, String) {
     match UPDATE.load(Ordering::SeqCst) {
-        UP_TO_DATE => (MF_STRING | MF_GRAYED, "O Kage está atualizado".into()),
+        UP_TO_DATE => (MF_STRING | MF_GRAYED, t("O Kage está atualizado").into()),
         AVAILABLE => {
             let version = LATEST.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            (MF_STRING, format!("Atualização disponível: versão {version}"))
+            (MF_STRING, tf("Atualização disponível: versão {}", &[&version]))
         }
-        FAILED => (MF_STRING, "Não deu para procurar atualização".into()),
-        NOT_CHECKING => (MF_STRING, "Procurar atualização".into()),
-        _ => (MF_STRING | MF_GRAYED, "Procurando atualização...".into()),
+        FAILED => (MF_STRING, t("Não deu para procurar atualização").into()),
+        NOT_CHECKING => (MF_STRING, t("Procurar atualização").into()),
+        _ => (MF_STRING | MF_GRAYED, t("Procurando atualização...").into()),
     }
 }
 
@@ -342,21 +342,21 @@ fn show_menu() {
     let owner = owner();
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        append(menu, MF_STRING, ID_OPEN, "Abrir o Kage");
+        append(menu, MF_STRING, ID_OPEN, t("Abrir o Kage"));
         let _ = SetMenuDefaultItem(menu, ID_OPEN as u32, 0);
         separator(menu);
-        append(menu, enabled(has_wallpaper), ID_CLOSE_ALL, "Fechar todos os wallpapers");
-        append(menu, if user_paused() { MF_STRING | MF_CHECKED } else { MF_STRING }, ID_PAUSE, "Pausar wallpapers");
-        let change = if config.carousel.enabled { "Próximo wallpaper" } else { "Alterar wallpaper" };
+        append(menu, enabled(has_wallpaper), ID_CLOSE_ALL, t("Fechar todos os wallpapers"));
+        append(menu, if user_paused() { MF_STRING | MF_CHECKED } else { MF_STRING }, ID_PAUSE, t("Pausar wallpapers"));
+        let change = if config.carousel.enabled { t("Próximo wallpaper") } else { t("Alterar wallpaper") };
         append(menu, enabled(!config.library.is_empty()), ID_CHANGE, change);
-        append(menu, enabled(has_wallpaper), ID_CUSTOMIZE, "Customizar wallpaper");
+        append(menu, enabled(has_wallpaper), ID_CUSTOMIZE, t("Customizar wallpaper"));
         separator(menu);
         let (flags, text) = update_item();
         append(menu, flags, ID_UPDATE, &text);
         separator(menu);
-        append(menu, MF_STRING, ID_REPORT, "Relatar um problema");
+        append(menu, MF_STRING, ID_REPORT, t("Relatar um problema"));
         separator(menu);
-        append(menu, MF_STRING, ID_EXIT, "Sair");
+        append(menu, MF_STRING, ID_EXIT, t("Sair"));
         theme_menus(owner);
         // Sem a janela do motor em primeiro plano, o menu não fecha ao clicar fora.
         let _ = SetForegroundWindow(owner);

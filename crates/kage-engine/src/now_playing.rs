@@ -4,6 +4,8 @@
 //! (`PlayerName`) não importa: vale o que o Windows diz que está tocando.
 
 use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use kage_skins::NowPlaying;
@@ -11,7 +13,11 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
+use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
+use windows_core::AgileReference;
+
+use crate::probe::lock;
 
 /// De quanto em quanto tempo pergunta de novo ao Windows; no meio, a posição anda pelo relógio.
 const REFRESH: Duration = Duration::from_secs(1);
@@ -45,6 +51,67 @@ pub struct MediaSource {
     /// pausado ou parado). Enquanto o player não confirma, a skin já mostra o estado novo.
     settle: Cell<Option<Instant>>,
     expected: Cell<Option<u8>>,
+    cover: RefCell<Cover>,
+}
+
+/// A capa da música de agora. Ela vem do player, às vezes um instante depois do título, e é gravada num
+/// arquivo por outra thread: esperar por ela aqui travaria o vídeo.
+#[derive(Default)]
+struct Cover {
+    song: String,
+    tries: u32,
+    asked: Option<Instant>,
+    file: Arc<Mutex<Option<PathBuf>>>,
+}
+
+/// Quantas vezes pedir a capa de uma música, e o intervalo.
+const COVER_TRIES: u32 = 4;
+const COVER_AGAIN: Duration = Duration::from_secs(2);
+/// Uma capa maior que isto não é uma capa.
+const COVER_MAX: u32 = 12 * 1024 * 1024;
+
+impl Cover {
+    fn of(&mut self, song: &str, picture: impl FnOnce() -> Option<IRandomAccessStreamReference>) -> Option<PathBuf> {
+        if self.song != song {
+            // A thread da música anterior pode terminar depois: ela escreve no lugar dela, não neste.
+            *self = Self { song: song.to_string(), ..Default::default() };
+        }
+        let ready = lock(&self.file).clone();
+        if ready.is_none() && self.tries < COVER_TRIES && self.asked.is_none_or(|at| at.elapsed() > COVER_AGAIN) {
+            self.tries += 1;
+            self.asked = Some(Instant::now());
+            // A referência "ágil" é a forma do Windows de levar o objeto do player para outra thread.
+            if let Some(picture) = picture().and_then(|p| AgileReference::new(&p).ok()) {
+                let (slot, name) = (self.file.clone(), kage_core::wallpaper_id(Path::new(song)));
+                std::thread::spawn(move || {
+                    if let Some(file) = picture.resolve().ok().and_then(|p| save_cover(&p, &name)) {
+                        *lock(&slot) = Some(file);
+                    }
+                });
+            }
+        }
+        ready
+    }
+}
+
+/// `%TEMP%\Kage\capa-<música>`: fica só a da música de agora.
+fn save_cover(picture: &IRandomAccessStreamReference, name: &str) -> Option<PathBuf> {
+    let stream = picture.OpenReadAsync().ok()?.join().ok()?;
+    let size = u32::try_from(stream.Size().ok()?).ok().filter(|s| (1..=COVER_MAX).contains(s))?;
+    let reader = DataReader::CreateDataReader(&stream).ok()?;
+    let read = reader.LoadAsync(size).ok()?.join().ok()?;
+    let mut bytes = vec![0u8; read as usize];
+    reader.ReadBytes(&mut bytes).ok()?;
+    let folder = std::env::temp_dir().join("Kage");
+    std::fs::create_dir_all(&folder).ok()?;
+    let file = folder.join(format!("capa-{name}"));
+    for old in std::fs::read_dir(&folder).ok()?.flatten().map(|e| e.path()) {
+        if old != file && old.file_name().is_some_and(|n| n.to_string_lossy().starts_with("capa-")) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    std::fs::write(&file, bytes).ok()?;
+    Some(file)
 }
 
 impl MediaSource {
@@ -140,14 +207,16 @@ impl MediaSource {
             position = advance(position, seconds(now_filetime() - updated.UniversalTime), duration);
         }
         let text = |value: windows_core::Result<windows_core::HSTRING>| value.map(|s| s.to_string()).unwrap_or_default();
+        let (artist, title, album) = (text(properties.Artist()), text(properties.Title()), text(properties.AlbumTitle()));
+        let cover = self.cover.borrow_mut().of(&format!("{artist}|{title}|{album}"), || properties.Thumbnail().ok());
         Some(NowPlaying {
-            artist: text(properties.Artist()),
-            title: text(properties.Title()),
-            album: text(properties.AlbumTitle()),
+            artist,
+            title,
+            album,
             position: position.max(0.0),
             duration,
             state,
-            cover: None,
+            cover,
         })
     }
 }

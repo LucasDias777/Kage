@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
-use kage_core::{SkinAnchor, SkinEntry, SkinHover, SkinLayer, ThemeChoice};
+use kage_core::{SkinAnchor, SkinEntry, SkinHover, SkinLayer, ThemeChoice, t};
 use kage_skins::{Action, Frame, MouseEvent, Skin};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Direct2D::{D2D1_DC_INITIALIZE_MODE_COPY, ID2D1Bitmap1, ID2D1GdiInteropRenderTarget};
@@ -45,7 +45,7 @@ use crate::monitors::Monitor;
 use crate::now_playing::MediaCommand;
 use crate::skins::{self, ImageCache, Measurer, Placement, TextEngine};
 use crate::sysinfo::WinSystem;
-use crate::{desktop, log};
+use crate::{desktop, input, log, toast};
 
 const CLASS: PCWSTR = w!("KageSkin");
 /// Distância em que a skin gruda numa borda (o SNAPDISTANCE do Rainmeter).
@@ -98,6 +98,18 @@ enum Event {
     Mouse(HWND, MouseEvent, POINT),
     /// Botão direito: ação da skin, se houver, ou o menu (com Ctrl, sempre o menu).
     Right(HWND, POINT, POINT),
+    /// O que foi digitado na caixa aberta por cima da skin, e a ação que espera por ele.
+    Typed(HWND, String, String),
+}
+
+/// A caixa de digitar terminou (`input`).
+pub(crate) fn typed(skin: HWND, action: String, text: String) {
+    EVENTS.with_borrow_mut(|e| e.push(Event::Typed(skin, action, text)));
+}
+
+/// A skin no idioma do Kage e com as escolhas do usuário.
+fn load_skin(entry: &SkinEntry) -> std::result::Result<Skin, String> {
+    Skin::load_with(&entry.ini, &skins_root_for(&entry.ini), kage_core::language().code(), &entry.vars)
 }
 
 fn client_point(lparam: LPARAM) -> POINT {
@@ -563,7 +575,7 @@ struct Instance {
 
 impl Instance {
     fn create(entry: SkinEntry) -> std::result::Result<Self, String> {
-        let skin = Skin::load(&entry.ini, &skins_root_for(&entry.ini))?;
+        let skin = load_skin(&entry)?;
         register_class().map_err(|e| e.to_string())?;
         let mut ex_style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         if entry.click_through {
@@ -619,15 +631,28 @@ impl Instance {
         self.next_update = Instant::now();
     }
 
-    /// Aplica opções novas sem recriar a janela (a skin só recarrega se mudou o `.ini`).
-    fn update(&mut self, entry: SkinEntry) {
-        if entry.ini != self.entry.ini {
-            match Skin::load(&entry.ini, &skins_root_for(&entry.ini)) {
-                Ok(skin) => self.skin = skin,
-                Err(e) => log(&format!("Skin {} não carregou: {e}", entry.config)),
-            }
+    /// Lê o `.ini` de novo (outro arquivo, outro idioma, ou o usuário pediu).
+    fn reload(&mut self) {
+        match load_skin(&self.entry) {
+            Ok(skin) => self.skin = skin,
+            Err(e) => log(&format!("Skin {} não carregou: {e}", self.entry.config)),
         }
+    }
+
+    /// Ponto da janela no desenho da skin, que pode estar aumentado.
+    fn inside(&self, at: POINT) -> (f32, f32) {
+        let scale = self.entry.scale_factor();
+        (at.x as f32 / scale, at.y as f32 / scale)
+    }
+
+    /// Aplica opções novas sem recriar a janela (a skin só recarrega se mudou o `.ini` ou o que o
+    /// usuário escolheu nela).
+    fn update(&mut self, entry: SkinEntry) {
+        let changed = entry.ini != self.entry.ini || entry.vars != self.entry.vars;
         self.entry = entry;
+        if changed {
+            self.reload();
+        }
         TRACKED.with_borrow_mut(|t| {
             if let Some(tr) = t.get_mut(&key(self.hwnd)) {
                 tr.behaviour = Behaviour::of(&self.entry);
@@ -688,6 +713,8 @@ pub struct SkinHost {
     favorites: Vec<String>,
     /// Gravar no config.json o que muda direto na skin (desligado no modo de teste).
     persist: bool,
+    /// Idioma em que as skins abertas foram lidas.
+    language: kage_core::Language,
     hook: HWINEVENTHOOK,
     last_poll: Instant,
     /// Avisos de ação não suportada já escritos no log (a rodinha repetiria o mesmo a cada passo).
@@ -746,7 +773,8 @@ impl SkinHost {
         let hook = unsafe {
             SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, 0x0002)
         };
-        let system = WinSystem::default();
+        let language = kage_core::language();
+        let system = WinSystem::new(language.code());
         system.prime();
         Ok(Self {
             text: TextEngine::new()?,
@@ -756,6 +784,7 @@ impl SkinHost {
             monitors: Vec::new(),
             favorites: Vec::new(),
             persist,
+            language,
             hook,
             last_poll: Instant::now(),
             logged: Default::default(),
@@ -797,15 +826,19 @@ impl SkinHost {
                         "toggleconfig" | "activateconfig" | "deactivateconfig" => {
                             self.config_bang(index, &name, &arg(0), &arg(1));
                         }
-                        "refresh" => {
-                            let i = &mut self.instances[index];
-                            match Skin::load(&i.entry.ini, &skins_root_for(&i.entry.ini)) {
-                                Ok(skin) => i.skin = skin,
-                                Err(e) => log(&format!("Skin {} não recarregou: {e}", i.entry.config)),
+                        "refresh" => self.instances[index].reload(),
+                        // O arquivo da skin é do usuário e o Kage não reescreve: o valor fica no
+                        // config.json, só para esta skin nesta tela.
+                        "writekeyvalue" if arg(0).eq_ignore_ascii_case("Variables") => self.keep_variable(index, &arg(1), &arg(2)),
+                        "writekeyvalue" => {}
+                        // `!Power Lock`, `Sleep`, `Restart` ou `Shutdown`.
+                        "power" => crate::probe::computer::power(&arg(0)),
+                        // `!Notify "Título" "Texto"`: uma notificação do Windows, com o som dela.
+                        "notify" => {
+                            if let Err(e) = toast::show_message(&arg(0), &arg(1)) {
+                                log(&format!("Aviso da skin não apareceu: {e}"));
                             }
                         }
-                        // Os arquivos da skin são do usuário: o Kage não reescreve.
-                        "writekeyvalue" => {}
                         other => {
                             let config = self.instances[index].entry.config.clone();
                             self.log_once(format!("Skin {config}: a ação !{other} ainda não é suportada"));
@@ -819,8 +852,72 @@ impl SkinHost {
         }
     }
 
-    /// `!CommandMeasure` numa medida do "tocando agora": os botões do player.
+    /// Guarda uma escolha feita na própria skin (`!WriteKeyValue Variables Nome Valor`).
+    fn keep_variable(&mut self, index: usize, name: &str, value: &str) {
+        if name.is_empty() {
+            return;
+        }
+        let i = &mut self.instances[index];
+        // Pelo mesmo caminho do !SetVariable: valor entre parênteses é conta.
+        i.skin.apply_bang("setvariable", &[name.to_string(), value.to_string()]);
+        let value = i.skin.variable(name).unwrap_or_default();
+        i.entry.vars.insert(name.to_string(), value);
+        self.save(index);
+    }
+
+    /// Terminaram de digitar numa skin: faz a ação com o texto no lugar de `$UserInput$`. O texto entra
+    /// depois de a ação ser lida, para aspas e colchetes digitados não virarem comando.
+    fn typed(&mut self, index: usize, action: &str, text: &str) {
+        const MARK: &str = "$UserInput$";
+        let hwnd = self.instances[index].hwnd;
+        for action in kage_skins::parse_actions(action) {
+            let Some(index) = self.index_of(hwnd) else { return };
+            match action {
+                Action::Run(target) if target.starts_with("http") => {
+                    if !text.trim().is_empty() {
+                        open_target(&target.replace(MARK, &crate::probe::weather::encode(text.trim())));
+                    }
+                }
+                // Um texto digitado nunca vira programa para abrir.
+                Action::Run(_) => {}
+                Action::Bang { name, args } if name == "writekeyvalue" && args.len() >= 3 => {
+                    self.keep_variable(index, &args[1], &args[2].replace(MARK, text));
+                }
+                Action::Bang { name, args } => {
+                    let args: Vec<String> = args.iter().map(|a| a.replace(MARK, text)).collect();
+                    self.instances[index].skin.apply_bang(&name, &args);
+                }
+            }
+        }
+        if let Some(index) = self.index_of(hwnd) {
+            self.instances[index].invalidate();
+        }
+    }
+
+    /// `!CommandMeasure`: cronômetro, volume, Lixeira, caixa de digitar ou os botões do player.
     fn measure_command(&mut self, index: usize, measure: &str, command: &str) {
+        let i = &mut self.instances[index];
+        if i.skin.timer_command(measure, command) {
+            return;
+        }
+        if i.skin.measure_is(measure, &["Volume", "Win7AudioPlugin"]) && self.system.mixer().command(command) {
+            return;
+        }
+        if i.skin.measure_is(measure, &["RecycleManager"]) {
+            match command.trim().to_ascii_lowercase().as_str() {
+                "emptybin" | "emptybinsilent" => crate::probe::computer::empty_recycle_bin(),
+                _ => open_target("shell:RecycleBinFolder"),
+            }
+            return;
+        }
+        if let Some(mut wanted) = i.skin.input_box(measure, command) {
+            let (rect, scale) = (i.rect(), i.entry.scale_factor());
+            let (x, y, w, h) = wanted.rect;
+            wanted.rect = (rect.left as f32 + x * scale, rect.top as f32 + y * scale, w * scale, h * scale);
+            wanted.size_px *= scale;
+            input::open(i.hwnd, wanted, i.skin.fonts_dir());
+            return;
+        }
         if !self.instances[index].skin.is_now_playing(measure) {
             let config = self.instances[index].entry.config.clone();
             self.log_once(format!("Skin {config}: comando na medida {measure} ainda não é suportado"));
@@ -922,6 +1019,15 @@ impl SkinHost {
     pub fn apply(&mut self, entries: &[SkinEntry], favorites: &[String], monitors: &[Monitor]) {
         self.monitors = monitors.to_vec();
         self.favorites = favorites.to_vec();
+        // Idioma trocado: as skins abertas são lidas de novo, no lugar em que estão.
+        if self.language != kage_core::language() {
+            self.language = kage_core::language();
+            self.system.set_language(self.language.code());
+            for i in &mut self.instances {
+                i.reload();
+                i.invalidate();
+            }
+        }
         let wanted: Vec<&SkinEntry> = entries.iter().filter(|e| e.active).take(kage_core::MAX_ACTIVE_SKINS).collect();
         let skipped = entries.iter().filter(|e| e.active).count().saturating_sub(wanted.len());
         if skipped > 0 {
@@ -970,7 +1076,7 @@ impl SkinHost {
     pub fn next_wake(&self, now: Instant, hidden: &[RECT]) -> Instant {
         let mut wake = now + Duration::from_secs(3600);
         for i in &self.instances {
-            if !is_hidden(&i.rect(), hidden) || !i.shown {
+            if !is_hidden(&i.rect(), hidden) || !i.shown || i.skin.is_timing() {
                 wake = wake.min(i.next_update);
             }
             if i.fade.is_some() {
@@ -1000,15 +1106,22 @@ impl SkinHost {
                 Event::Moved(hwnd) => self.moved(hwnd),
                 Event::Mouse(hwnd, event, at) => {
                     let Some(index) = self.index_of(hwnd) else { continue };
-                    if let Some(action) = self.instances[index].skin.mouse_action(event, at.x as f32, at.y as f32) {
+                    let (x, y) = self.instances[index].inside(at);
+                    if let Some(action) = self.instances[index].skin.mouse_action(event, x, y) {
                         self.run_actions(index, &action);
                     }
                 }
                 // Botão direito: a ação da skin, se ela tiver; com Ctrl, ou sem ação, o menu.
+                Event::Typed(hwnd, action, text) => {
+                    if let Some(index) = self.index_of(hwnd) {
+                        self.typed(index, &action, &text);
+                    }
+                }
                 Event::Right(hwnd, inside, screen) => {
                     let Some(index) = self.index_of(hwnd) else { continue };
+                    let (x, y) = self.instances[index].inside(inside);
                     let action = (!held(VK_CONTROL))
-                        .then(|| self.instances[index].skin.mouse_action(MouseEvent::RightUp, inside.x as f32, inside.y as f32))
+                        .then(|| self.instances[index].skin.mouse_action(MouseEvent::RightUp, x, y))
                         .flatten();
                     match action {
                         Some(action) => self.run_actions(index, &action),
@@ -1073,11 +1186,19 @@ impl SkinHost {
         }
 
         let monitors = &self.monitors;
+        let mut due: Vec<(HWND, String)> = Vec::new();
         for i in &mut self.instances {
-            if now < i.next_update || (i.shown && is_hidden(&i.rect(), hidden)) {
+            // Um cronômetro andando conta mesmo coberto: o aviso do fim não pode esperar.
+            if now < i.next_update || (i.shown && is_hidden(&i.rect(), hidden) && !i.skin.is_timing()) {
                 continue;
             }
             refresh(i, &self.text, &mut self.images, &self.system, monitors, gpu, now)?;
+            due.extend(i.skin.take_pending().into_iter().map(|action| (i.hwnd, action)));
+        }
+        for (hwnd, action) in due {
+            if let Some(index) = self.index_of(hwnd) {
+                self.run_actions(index, &action);
+            }
         }
         Ok(())
     }
@@ -1128,7 +1249,10 @@ impl SkinHost {
         let favorite = self.favorites.contains(&kage_core::skin_key(&e.config));
         let current_monitor = monitor_of(e, &self.monitors).map(|m| m.number);
         // Título com o nome da skin (sem a pasta do pacote) e o monitor onde ela está.
-        let name = e.config.rsplit('\\').next().unwrap_or(&e.config);
+        let name = match kage_skins::bundled::find(&e.config) {
+            Some(skin) => skin.names[kage_core::language().index()],
+            None => e.config.rsplit('\\').next().unwrap_or(&e.config),
+        };
         let title = match current_monitor {
             Some(n) => format!("{name}  ·  Monitor {n}"),
             None => name.to_string(),
@@ -1146,13 +1270,13 @@ impl SkinHost {
                             let label = format!("Monitor {} ({}x{})", m.number, m.width(), m.height());
                             append(screens, checked(current_monitor == Some(m.number)), (CMD_MONITOR + n as u32) as usize, &label);
                         }
-                        append(position, MF_POPUP, screens.0 as usize, "Monitores");
+                        append(position, MF_POPUP, screens.0 as usize, t("Monitores"));
                     }
                     separator(position);
                     for (n, (layer, label)) in LAYERS.iter().enumerate() {
-                        append(position, checked(e.layer == *layer), (CMD_LAYER + n as u32) as usize, label);
+                        append(position, checked(e.layer == *layer), (CMD_LAYER + n as u32) as usize, t(label));
                     }
-                    append(settings, MF_POPUP, position.0 as usize, "Posição");
+                    append(settings, MF_POPUP, position.0 as usize, t("Posição"));
                 }
                 separator(settings);
                 if let Ok(alpha) = CreatePopupMenu() {
@@ -1161,29 +1285,29 @@ impl SkinHost {
                         let label = if n == 10 { "~100%".to_string() } else { format!("{}%", n * 10) };
                         append(alpha, checked(current == n), (CMD_ALPHA + n) as usize, &label);
                     }
-                    append(settings, MF_POPUP, alpha.0 as usize, "Transparência");
+                    append(settings, MF_POPUP, alpha.0 as usize, t("Transparência"));
                 }
                 if let Ok(hover) = CreatePopupMenu() {
                     for (n, (mode, label)) in HOVERS.iter().enumerate() {
-                        append(hover, checked(e.on_hover == *mode), (CMD_HOVER + n as u32) as usize, label);
+                        append(hover, checked(e.on_hover == *mode), (CMD_HOVER + n as u32) as usize, t(label));
                     }
-                    append(settings, MF_POPUP, hover.0 as usize, "Ao passar o mouse");
+                    append(settings, MF_POPUP, hover.0 as usize, t("Ao passar o mouse"));
                 }
                 separator(settings);
-                append(settings, checked(e.click_through), CMD_CLICK_THROUGH as usize, "Clicar através da skin");
-                append(settings, checked(e.draggable), CMD_DRAGGABLE as usize, "Arrastável");
-                append(settings, checked(e.keep_on_screen), CMD_KEEP_ON_SCREEN as usize, "Manter na tela");
-                append(settings, checked(e.save_position), CMD_SAVE_POSITION as usize, "Salvar posição");
-                append(settings, checked(e.snap_edges), CMD_SNAP as usize, "Grudar nas bordas");
-                append(settings, checked(favorite), CMD_FAVORITE as usize, "Favoritar");
-                append(menu, MF_POPUP, settings.0 as usize, "Configurações");
+                append(settings, checked(e.click_through), CMD_CLICK_THROUGH as usize, t("Clicar através da skin"));
+                append(settings, checked(e.draggable), CMD_DRAGGABLE as usize, t("Arrastável"));
+                append(settings, checked(e.keep_on_screen), CMD_KEEP_ON_SCREEN as usize, t("Manter na tela"));
+                append(settings, checked(e.save_position), CMD_SAVE_POSITION as usize, t("Salvar posição"));
+                append(settings, checked(e.snap_edges), CMD_SNAP as usize, t("Grudar nas bordas"));
+                append(settings, checked(favorite), CMD_FAVORITE as usize, t("Favoritar"));
+                append(menu, MF_POPUP, settings.0 as usize, t("Configurações"));
             }
             separator(menu);
-            append(menu, MF_STRING, CMD_KAGE as usize, "Abrir no Kage");
-            append(menu, MF_STRING, CMD_EDIT as usize, "Editar skin");
-            append(menu, MF_STRING, CMD_RELOAD as usize, "Recarregar skin");
+            append(menu, MF_STRING, CMD_KAGE as usize, t("Abrir no Kage"));
+            append(menu, MF_STRING, CMD_EDIT as usize, t("Editar skin"));
+            append(menu, MF_STRING, CMD_RELOAD as usize, t("Recarregar skin"));
             separator(menu);
-            append(menu, MF_STRING, CMD_OFF as usize, "Desligar skin");
+            append(menu, MF_STRING, CMD_OFF as usize, t("Desligar skin"));
 
             theme_menus(hwnd);
             // Sem trazer a skin para a frente, o menu não fecha ao clicar fora.
@@ -1214,10 +1338,7 @@ impl SkinHost {
                 return;
             }
             CMD_RELOAD => {
-                match Skin::load(&entry.ini, &skins_root_for(&entry.ini)) {
-                    Ok(skin) => i.skin = skin,
-                    Err(e) => log(&format!("Skin {} não recarregou: {e}", entry.config)),
-                }
+                i.reload();
                 i.invalidate();
                 return;
             }
@@ -1299,7 +1420,8 @@ fn refresh(
 ) -> Result<()> {
     let frame = i.skin.update(&skins::local_datetime(), &Measurer { text, gpu }, system);
     if i.frame.as_ref() != Some(&frame) {
-        let size = (frame.width.ceil().max(1.0) as u32, frame.height.ceil().max(1.0) as u32);
+        let scale = i.entry.scale_factor();
+        let size = ((frame.width * scale).ceil().max(1.0) as u32, (frame.height * scale).ceil().max(1.0) as u32);
         if i.bitmap.as_ref().is_none_or(|(_, s)| *s != size) {
             i.bitmap = Some((skins::layered_bitmap(gpu, size.0, size.1)?, size));
         }
@@ -1307,7 +1429,7 @@ fn refresh(
         let pos = POINT { x: x as i32, y: y as i32 };
         let bitmap = i.bitmap.as_ref().map(|(b, _)| b.clone()).expect("imagem criada acima");
         let (hwnd, alpha) = (i.hwnd, i.alpha);
-        skins::render_layered(text, gpu, &bitmap, &frame, images, &|| present(gpu, hwnd, pos, size, alpha))?;
+        skins::render_layered(text, gpu, &bitmap, &frame, images, scale, &|| present(gpu, hwnd, pos, size, alpha))?;
         TRACKED.with_borrow_mut(|t| {
             if let Some(tr) = t.get_mut(&key(hwnd)) {
                 tr.rect = RECT { left: pos.x, top: pos.y, right: pos.x + size.0 as i32, bottom: pos.y + size.1 as i32 };
@@ -1349,6 +1471,12 @@ mod tests {
         for item in 0..=10 {
             assert_eq!(item_for_alpha(alpha_for_item(item)), item);
         }
+    }
+
+    #[test]
+    fn every_menu_label_is_translated() {
+        let labels = LAYERS.iter().map(|(_, l)| l).chain(HOVERS.iter().map(|(_, l)| l));
+        assert!(labels.copied().all(kage_core::has_translation));
     }
 
     #[test]

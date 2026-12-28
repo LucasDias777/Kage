@@ -1,7 +1,7 @@
 // Controles da janela do Kage, no visual do WinUI. São próprios porque a Palette do Slint é
 // só leitura e não tem o azul do Kage. Ícones: Lucide (ui/icons).
 
-import { Theme, Pointer, Search } from "theme.slint";
+import { Theme, Drawn, Pointer, Search } from "theme.slint";
 
 // Ícone SVG pintado com a cor do tema; o SVG é redesenhado no tamanho exato, sem borrar.
 export component Icon inherits Image {
@@ -22,7 +22,7 @@ export component IconButton inherits Rectangle {
     in property <bool> dot;
     callback clicked;
     accessible-role: button;
-    accessible-label: root.dot ? tip + " (novidade)" : tip;
+    accessible-label: root.dot ? @tr("{} (novidade)", tip) : tip;
     accessible-action-default => { root.clicked(); }
     width: 40px;
     height: 36px;
@@ -338,20 +338,26 @@ export component DropDown inherits Rectangle {
         x: 0;
         y: root.height + 4px;
         width: root.width;
-        height: root.model.length * 38px + 6px;
+        // Lista comprida (os fusos horários) rola em vez de passar da janela; o item cortado no fim mostra
+        // que tem mais.
+        height: root.model.length > 9 ? 9.5 * 38px : root.model.length * 38px + 6px;
         Flyout { }
-        VerticalLayout {
-            padding: 4px;
-            spacing: 2px;
-            for item[i] in root.model: MenuEntry {
-                text: item;
-                checked: i == root.current-index;
-                // Grava antes de fechar: fechar a lista destrói este item (ele vem de um `for`), e o
-                // que viesse depois do close() não rodava; a escolha se perdia sem erro nenhum.
-                clicked => {
-                    root.current-index = i;
-                    root.selected(i);
-                    popup.close();
+        Flickable {
+            content-width: self.width;
+            content-height: root.model.length * 38px + 6px;
+            VerticalLayout {
+                padding: 4px;
+                spacing: 2px;
+                for item[i] in root.model: MenuEntry {
+                    text: item;
+                    checked: i == root.current-index;
+                    // Grava antes de fechar: fechar a lista destrói este item (ele vem de um `for`), e o
+                    // que viesse depois do close() não rodava; a escolha se perdia sem erro nenhum.
+                    clicked => {
+                        root.current-index = i;
+                        root.selected(i);
+                        popup.close();
+                    }
                 }
             }
         }
@@ -368,7 +374,7 @@ export component ToggleSwitch inherits Rectangle {
     accessible-role: switch;
     accessible-checkable: true;
     accessible-checked: root.checked;
-    accessible-label: root.checked ? "Ativado" : "Desativado";
+    accessible-label: root.checked ? @tr("Ativado") : @tr("Desativado");
     accessible-action-default => {
         if root.enabled {
             root.checked = !root.checked;
@@ -378,7 +384,7 @@ export component ToggleSwitch inherits Rectangle {
     row := HorizontalLayout {
         spacing: 12px;
         Text {
-            text: root.checked ? "Ativado" : "Desativado";
+            text: root.checked ? @tr("Ativado") : @tr("Desativado");
             color: root.enabled ? Theme.text : Theme.muted;
             font-size: 14px;
             vertical-alignment: center;
@@ -539,7 +545,7 @@ export component PausePlay inherits HorizontalLayout {
     spacing: 0px;
     for icon[i] in [@image-url("icons/pause.svg"), @image-url("icons/play.svg")]: Rectangle {
         accessible-role: button;
-        accessible-label: i == 0 ? "Pausar" : "Continuar";
+        accessible-label: i == 0 ? @tr("Pausar") : @tr("Continuar");
         accessible-action-default => {
             root.selected = i;
             root.changed(i);
@@ -566,6 +572,8 @@ export component PausePlay inherits HorizontalLayout {
 export component Segmented inherits Rectangle {
     in property <[string]> options;
     in property <[image]> icons;
+    // Os ícones têm cor própria (as bandeiras dos idiomas).
+    in property <bool> colored;
     in-out property <int> selected;
     callback changed(int);
     property <length> cell: (self.width - 4px - (root.options.length - 1) * 2px) / Math.max(1, root.options.length);
@@ -602,10 +610,10 @@ export component Segmented inherits Rectangle {
             if i < root.icons.length: VerticalLayout {
                 alignment: center;
                 Icon {
-                    width: 14px;
+                    width: root.colored ? 20px : 14px;
                     height: 14px;
                     source: root.icons[i];
-                    colorize: i == root.selected ? Theme.text : Theme.secondary;
+                    colorize: root.colored ? transparent : i == root.selected ? Theme.text : Theme.secondary;
                 }
             }
             Text {
@@ -747,7 +755,7 @@ export component SoonBadge inherits Rectangle {
     border-width: 1px;
     border-color: Theme.control-stroke;
     label := Text {
-        text: "Em breve";
+        text: @tr("Em breve");
         color: Theme.muted;
         font-size: 11px;
     }
@@ -890,7 +898,11 @@ export component NavItem inherits Rectangle {
     in property <string> label;
     in property <string> count;
     in property <bool> active;
+    // 1 com a barra aberta, 0 com ela só nos ícones.
+    in property <float> open: 1;
     callback clicked;
+    // (o mouse está em cima, altura na janela), para a dica com o nome.
+    callback hovering(bool, length);
     accessible-role: button;
     accessible-label: label;
     accessible-action-default => { root.clicked(); }
@@ -909,6 +921,7 @@ export component NavItem inherits Rectangle {
             }
         }
         Text {
+            opacity: root.open;
             text: root.label;
             color: Theme.text;
             font-size: 14px;
@@ -917,12 +930,14 @@ export component NavItem inherits Rectangle {
             overflow: elide;
         }
         Text {
+            opacity: root.open;
             text: root.count;
             color: Theme.secondary;
             vertical-alignment: center;
         }
     }
     touch := TouchArea {
+        changed has-hover => { root.hovering(self.has-hover, root.absolute-position.y); }
         clicked => { root.clicked(); }
     }
 }
@@ -943,7 +958,7 @@ export component CardButton inherits Rectangle {
     Icon {
         width: 17px;
         height: 17px;
-        source: @image-url("icons/sliders-vertical.svg");
+        source: Drawn.options;
         colorize: #ffffff;
     }
     touch := TouchArea {
@@ -961,6 +976,8 @@ export component Badge inherits Rectangle {
     border-width: root.strong ? 0px : 1px;
     border-color: #ffffff50;
     label := Text {
+        // O card já diz o que é na leitura de tela.
+        accessible-role: none;
         text: root.text;
         color: #ffffffe0;
         font-size: 10px;

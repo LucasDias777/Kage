@@ -10,6 +10,7 @@ use slint::winit_030::winit::platform::windows::WindowExtWindows;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::window::ResizeDirection;
 use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
 
 /// Intervalo padrão do Windows para dois cliques.
@@ -33,6 +34,12 @@ pub fn hwnd(window: &slint::Window) -> Option<HWND> {
 /// quem lê durante o aviso fica com o estado anterior.
 pub fn is_maximized(window: &slint::Window) -> bool {
     hwnd(window).is_some_and(|hwnd| unsafe { IsZoomed(hwnd) }.as_bool())
+}
+
+/// Escala da tela principal (125% = 1,25), para antes de a janela existir.
+pub fn system_scale() -> f32 {
+    let dpi = unsafe { GetDpiForSystem() };
+    dpi as f32 / 96.0
 }
 
 /// Sombra em volta da janela, como a das janelas com moldura.

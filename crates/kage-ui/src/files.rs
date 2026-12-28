@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
+use kage_core::{t, tf};
 use kage_core::library;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
@@ -126,23 +127,23 @@ impl Jobs {
 fn leave(w: &kage_core::Wallpaper, how: Leave) -> Result<String, String> {
     let title = &w.title;
     if !w.path.exists() {
-        return Ok(format!("{title} saiu da biblioteca (o arquivo já não estava no disco)"));
+        return Ok(tf("{} saiu da biblioteca (o arquivo já não estava no disco)", &[&title]));
     }
     // Adicionado antes de o Kage guardar os arquivos: ele nunca saiu da pasta de origem.
     if how == Leave::Back && !library::owns(&w.path, &library::dir()) {
-        return Ok(format!("{title} saiu da biblioteca. O arquivo continua em {}", folder_name(&w.path)));
+        return Ok(tf("{} saiu da biblioteca. O arquivo continua em {}", &[&title, &folder_name(&w.path)]));
     }
     if !library::wait_until_free(&w.path, RELEASE_WAIT) {
-        return Err(format!("{title} está aberto em outro programa. Feche e tente de novo."));
+        return Err(tf("{} está aberto em outro programa. Feche e tente de novo.", &[&title]));
     }
     match how {
         Leave::Back => library::send_back(&w.path, w.origin.as_deref(), &downloads())
             .map(|r| match r.elsewhere && w.origin.is_some() {
-                true => format!("A pasta de origem não existe mais: {title} foi para {}", folder_name(&r.path)),
-                false => format!("{title} voltou para {}", folder_name(&r.path)),
+                true => tf("A pasta de origem não existe mais: {} foi para {}", &[&title, &folder_name(&r.path)]),
+                false => tf("{} voltou para {}", &[&title, &folder_name(&r.path)]),
             })
-            .map_err(|e| format!("Não devolveu {title}: {e}")),
-        Leave::Trash => to_trash(&w.path).map(|_| format!("{title} foi para a Lixeira")),
+            .map_err(|e| tf("Não devolveu {}: {}", &[&title, &e])),
+        Leave::Trash => to_trash(&w.path).map(|_| tf("{} foi para a Lixeira", &[&title])),
     }
 }
 
@@ -180,7 +181,7 @@ fn to_trash(file: &Path) -> Result<(), String> {
     let code = unsafe { SHFileOperationW(&mut operation) };
     match file.exists() {
         false => Ok(()),
-        true if operation.fAnyOperationsAborted.as_bool() => Err("Nada foi apagado".into()),
-        true => Err(format!("O Windows não moveu para a Lixeira (código {code})")),
+        true if operation.fAnyOperationsAborted.as_bool() => Err(t("Nada foi apagado").into()),
+        true => Err(tf("O Windows não moveu para a Lixeira (código {})", &[&code])),
     }
 }

@@ -35,7 +35,7 @@ component Pick inherits Rectangle {
     in property <CarouselItem> item;
     callback clicked();
     accessible-role: button;
-    accessible-label: root.item.title + (root.item.picked ? ", no carrossel" : ", fora do carrossel");
+    accessible-label: root.item.title + (root.item.picked ? @tr(", no carrossel") : @tr(", fora do carrossel"));
     accessible-action-default => { root.clicked(); }
     height: 104px;
     Rectangle {
@@ -108,17 +108,17 @@ export component CarouselDialog inherits Rectangle {
     height: box.preferred-height;
     box := Dialog {
         dialog-width: 720px;
-        title: "Carrossel";
+        title: @tr("Carrossel");
         secondary-icon: @image-url("icons/skip-forward.svg");
-        secondary-text: root.on ? "Trocar agora" : "";
+        secondary-text: root.on ? @tr("Trocar agora") : "";
         secondary => { root.next(); }
-        primary-text: "Concluir";
+        primary-text: @tr("Concluir");
         primary => { root.close(); }
         VerticalLayout {
             spacing: 2px;
             Row {
                 icon: @image-url("icons/gallery-horizontal-end.svg");
-                text: "Trocar os wallpapers sozinho";
+                text: @tr("Trocar os wallpapers sozinho");
                 ToggleSwitch {
                     checked <=> root.on;
                     toggled(v) => { root.set-on(v); }
@@ -126,7 +126,7 @@ export component CarouselDialog inherits Rectangle {
             }
             Row {
                 icon: @image-url("icons/timer.svg");
-                text: "Trocar a cada";
+                text: @tr("Trocar a cada");
                 DropDown {
                     width: 180px;
                     model: root.times;
@@ -136,11 +136,11 @@ export component CarouselDialog inherits Rectangle {
             }
             Row {
                 icon: @image-url("icons/list-checks.svg");
-                text: "Ordem";
+                text: @tr("Ordem");
                 Segmented {
                     width: 260px;
                     icons: [@image-url("icons/arrow-down-a-z.svg"), @image-url("icons/shuffle.svg")];
-                    options: ["Em sequência", "Aleatória"];
+                    options: [@tr("Em sequência"), @tr("Aleatória")];
                     selected <=> root.order;
                     changed(i) => { root.set-order(i); }
                 }
@@ -148,19 +148,22 @@ export component CarouselDialog inherits Rectangle {
         }
         Segmented {
             icons: [@image-url("icons/layout-grid.svg"), @image-url("icons/circle-check.svg")];
-            options: ["Todos da biblioteca (" + root.items.length + ")", "Só os escolhidos (" + root.picked + ")"];
+            options: [@tr("Todos da biblioteca ({})", root.items.length), @tr("Só os escolhidos ({})", root.picked)];
             selected <=> root.which;
             changed(i) => { root.set-which(i); }
         }
         if root.which == 1: Text {
-            text: root.picked == 0 ? "Clique nos que entram. Sem nenhum escolhido, passam todos." : root.picked == 1 ? "Escolha mais um: com um só, não há para qual trocar." : "Só estes passam na tela.";
+            text: root.picked == 0 ? @tr("Clique nos que entram. Sem nenhum escolhido, passam todos.") : root.picked == 1 ? @tr("Escolha mais um: com um só, não há para qual trocar.") : @tr("Só estes passam na tela.");
             color: Theme.secondary;
             font-size: 13px;
         }
         // Como na biblioteca, só existem os cards à vista.
         if root.which == 1: Flickable {
             property <length> cell: (self.width - 4 * 12px) / 5;
-            property <int> first: Math.max(0, Math.floor(-self.content-y / 116px)) * 5;
+            property <int> passing: Math.max(0, Math.floor(-self.content-y / 116px)) * 5;
+            property <int> first;
+            init => { self.first = self.passing; }
+            changed passing => { self.first = self.passing; }
             property <int> slots: (Math.ceil(self.height / 116px) + 1) * 5;
             property <length> rows: Math.ceil(root.items.length / 5) * 116px - 12px;
             // Mostra um pedaço da fileira seguinte, para dar a entender que rola; cabe na janela menor.

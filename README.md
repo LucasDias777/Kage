@@ -18,7 +18,7 @@
 <p>
   <img alt="Windows 10 e 11" src="https://img.shields.io/badge/Windows-10_|_11-0078D4?style=for-the-badge" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-CE422B?style=for-the-badge&logo=rust&logoColor=white" />
-  <img alt="Versão 0.6.2" src="https://img.shields.io/badge/Vers%C3%A3o-0.6.2-00c46a?style=for-the-badge" />
+  <img alt="Versão 0.7.0" src="https://img.shields.io/badge/Vers%C3%A3o-0.7.0-00c46a?style=for-the-badge" />
   <img alt="Feito com Slint" src="https://img.shields.io/badge/Feito_com-Slint-2379F4?style=for-the-badge" />
 </p>
 
@@ -75,7 +75,8 @@
 | **Memória devolvida** | Pausado por alguns minutos, o motor solta o decodificador e a memória de vídeo, e volta do ponto onde parou |
 | **Skins do Rainmeter** | Arraste o pacote `.rmskin`, um `.zip` ou a pasta: o Kage mostra as skins que vêm dentro, avisa as que não funcionam por completo e instala só as que você marcar |
 | **Skins na área de trabalho** | Relógio, data, CPU, memória, disco, rede, player de música e mais, cada skin numa janela própria: arrastar, travar, transparência, camadas (sempre visível, normal, no desktop), clicar através, sumir ao passar o mouse e escolha de monitor. **Visualização da skin**, no menu do card, mostra ela funcionando antes de ligar |
-| **Relógio do Kage** | Skin própria que já vem com o Kage: o dia da semana em letras largas, na fonte Kage Display (desenhada para o Kage), a data e o horário com um enfeite em volta. Numa instalação nova, aparece ligada no centro da tela principal |
+| **30 skins do Kage** | Já vêm com ele, desenhadas para ele: relógios, calendário, fusos, contagem, cronômetro, foco, sistema, processador, placa de vídeo, memória, discos, rede, latência, bateria, Lixeira, música, ondas do som, volume, clima, Lua, notas, tarefas, atalhos, busca e energia. Cada uma tem tamanho, posição e as próprias opções na janela |
+| **Três idiomas** | Português, inglês e espanhol, em Configurações › Geral. A troca vale na hora para a janela, a bandeja, os avisos e as skins do Kage |
 | **Tocando agora** | A skin do player mostra a música que está tocando no Windows (Spotify, navegador, qualquer app com os controles de mídia do sistema), com tocar, pausar, avançar, voltar e barra de tempo clicável |
 | **Janela leve** | Biblioteca, skins e configurações numa janela própria, com barra de título do Kage, tema claro e escuro e fundo personalizado. Fechada, não gasta nada: quem fica rodando é só o motor |
 | **Ícone na bandeja** | Dois cliques abrem a janela. O clique direito traz Abrir o Kage, Fechar todos os wallpapers, Pausar wallpapers (o ícone fica cinza), Alterar wallpaper (sorteia outro da biblioteca; com o carrossel ligado, passa para o próximo), Customizar wallpaper, o estado da atualização, Relatar um problema e Sair. Dá para esconder o ícone em Configurações › Geral |
@@ -115,18 +116,32 @@ O Kage lê skins no formato `.ini` usado pelo Rainmeter e desenha tudo sozinho, 
 | Já funciona | Ainda não |
 |---|---|
 | Variáveis, `@include`, fórmulas, `MeterStyle`, variáveis de seção (`[Medida]`, `[Medida:%]`) | Scripts Lua (`Measure=Script`) |
-| Medidas de tempo, cálculo, CPU, memória, disco e rede, com `Substitute` e `RegExpSubstitute` | `Measure=String`, `WebParser` e `InputText` |
-| Medidores de texto, imagem, forma e barra, e a imagem de fundo da skin | Plugins em DLL de terceiros |
+| Medidas de tempo, cálculo, texto (`String`), CPU, memória, disco e rede, com `Substitute` e `RegExpSubstitute` | `WebParser` |
+| Medidores de texto, imagem, forma, barra, linha e histograma, e a imagem de fundo da skin | Plugins em DLL de terceiros |
+| O que alguns plugins fazem, pelo próprio Kage: `InputText`, `RecycleManager`, `PowerPlugin`, `Win7AudioPlugin`, `PingPlugin` e parte do `SysInfo` | |
 | Plugins de "tocando agora" (`NowPlaying` e `WebNowPlaying`), lidos dos controles de mídia do Windows | Os plugins, layouts e programas que vêm dentro de um pacote `.rmskin`: só as skins são instaladas |
-| Cliques, duplo clique, rodinha e as ações `SetVariable`, `SetOption`, `Show/Hide/ToggleMeter`, `CommandMeasure`, `Toggle/Activate/DeactivateConfig`, `Refresh` e abrir programas | |
+| Cliques, duplo clique, rodinha e as ações `SetVariable`, `SetOption`, `Show/Hide/ToggleMeter`, `CommandMeasure`, `WriteKeyValue` (o valor fica na configuração do Kage), `Toggle/Activate/DeactivateConfig`, `Refresh` e abrir programas | |
 
-Para proteger o desempenho, ficam ligadas **até 3 skins ao mesmo tempo**, somando todas as telas. Os arquivos das skins nunca são reescritos pelo Kage: posição, transparência e as outras opções ficam na configuração do próprio Kage.
+Para proteger o desempenho, ficam ligadas **até 5 skins ao mesmo tempo**, somando todas as telas. Os arquivos das skins nunca são reescritos pelo Kage: posição, transparência e as outras opções ficam na configuração do próprio Kage.
 
-### Relógio do Kage
+### As skins do Kage
 
-O Kage traz uma skin própria, o **Relógio**, que ele mesmo instala em `Kage\Relógio`, dentro da pasta de skins. Cada vez que a janela abre, as fontes do Relógio voltam às do Kage, mas o arquivo `Relógio.ini` não é mexido depois de criado. Para mudar o tamanho, clique com o botão direito no Relógio, vá em **Editar skin** e troque a `Escala` e o `EspacoDia` juntos: `1.30` e `12.26` numa tela de 2560x1440, `1.06` e `10` numa de 1920x1080. Na primeira instalação, o Kage escolhe um dos dois pela tela principal.
+São 30, todas desenhadas para o Kage, com os mesmos cantos cortados e a mesma linha em degrau. O Kage instala as skins em `Kage`, dentro da pasta de skins, e na aba **Skins** elas ficam separadas por assunto:
 
-O dia da semana usa a **Kage Display**, uma fonte desenhada para o Kage e gerada por `tools/fonte/gerar_fonte.py`. O horário e a data usam a **Quicksand**.
+| Assunto | Skins |
+|---|---|
+| **Hora e data** | Relógio, Relógio de Ponteiros, Relógio Alto, Calendário, Fusos, Contagem, Cronômetro, Foco, Progresso, Saudação |
+| **Computador** | Sistema, Processador, Placa de Vídeo, Memória, Programas, Discos, Rede, Latência, Bateria, Lixeira |
+| **Música e som** | Tocando Agora, Ondas, Volume |
+| **Dia a dia** | Clima, Lua, Notas, Tarefas, Atalhos, Busca, Energia |
+
+- **Opções na janela:** em **Configurar a skin** ficam o tamanho (50% a 250%) e o que cada uma deixa escolher: a cidade do clima, as cidades dos fusos, a data da contagem, os minutos do foco.
+- **Mudar as cores de todas:** edite `Kage\@Resources\Estilo.inc`. Uma versão nova do Kage só troca os arquivos que você não mexeu, e uma skin apagada da pasta não volta.
+- **Clima:** os dados são do [Open-Meteo](https://open-meteo.com). Só o nome da cidade que você escreve sai do computador; sem cidade, nada é pedido à internet.
+- **Ondas:** ouve o que sai para o alto-falante, nunca o microfone, e não grava nada.
+- **Energia:** o primeiro clique só arma o botão; é preciso um segundo para reiniciar ou desligar.
+
+Os títulos e os números usam a **Kage Display**, uma fonte desenhada para o Kage e gerada por `tools/fonte/gerar_fonte.py`. Os textos usam a **Quicksand**.
 
 ## Leveza
 
@@ -188,12 +203,13 @@ Kage/
 │   ├── kage-core/      configuração compartilhada (config.json) entre janela e motor
 │   ├── kage-engine/    motor: vídeo, imagem, GIF, pausa, skins e "tocando agora"
 │   ├── kage-skins/     leitor de skins .ini: variáveis, fórmulas, medidas e medidores
+│   ├── kage-text/      textos em português, inglês e espanhol
 │   └── kage-ui/        janela (Slint): biblioteca, skins, configurações e atualização
 │       └── ui/         telas .slint e ícones
 ├── assets/
 │   ├── brand/          logo e ícone do Kage
-│   └── skins/Kage/     o Relógio do Kage e as fontes dele (vão dentro do .exe)
-├── tools/fonte/        gerador da fonte Kage Display
+│   └── skins/Kage/     as skins do Kage, as fontes, os ícones e os textos delas (vão dentro do .exe)
+├── tools/              geradores da fonte Kage Display e dos ícones das skins
 └── docs/imagens/       imagens deste README
 ```
 
@@ -246,8 +262,8 @@ O Kage é distribuído sob a **[PolyForm Noncommercial 1.0.0](LICENSE)**: você 
 ## Créditos
 
 - **[Slint](https://slint.dev)**, a biblioteca da janela, usada sob a licença Royalty-free para aplicativos de desktop.
-- **[Lucide](https://lucide.dev)**, os ícones da janela, sob a licença ISC (texto em `crates/kage-ui/ui/icons/LICENSE-lucide.txt`).
+- **[Lucide](https://lucide.dev)**, os ícones da janela e das skins, sob a licença ISC (texto em `crates/kage-ui/ui/icons/LICENSE-lucide.txt`).
+- **[Open-Meteo](https://open-meteo.com)**, os dados da skin Clima, sob a licença CC BY 4.0.
 - **[windows-rs](https://github.com/microsoft/windows-rs)**, **[serde](https://serde.rs)**, **[regex](https://github.com/rust-lang/regex)** e **[rfd](https://github.com/PolyMeilex/rfd)**, sob as licenças MIT ou Apache 2.0.
-- **Kage Display**, a fonte do Relógio, faz parte do Kage e segue a mesma licença.
-- **[Quicksand](https://github.com/andrew-paglinawan/QuicksandFamily)**, de Andrew Paglinawan, a fonte do horário e da data do Relógio, sob a SIL Open Font License 1.1 (texto em `assets/skins/Kage/OFL-Quicksand.txt`).
-- As skins de exemplo nas imagens deste README são dos seus autores e não fazem parte do Kage.
+- **Kage Display**, a fonte das skins, faz parte do Kage e segue a mesma licença.
+- **[Quicksand](https://github.com/andrew-paglinawan/QuicksandFamily)**, de Andrew Paglinawan, a fonte dos textos das skins, sob a SIL Open Font License 1.1 (texto em `assets/skins/Kage/recursos/OFL-Quicksand.txt`).

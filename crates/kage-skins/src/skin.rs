@@ -1,17 +1,25 @@
 //! Uma skin carregada: seções, variáveis, medidas e medidores, e a montagem do [`Frame`].
 
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 use crate::color::Color;
 use crate::draw::{
-    Align, BackgroundFit, BackgroundImage, Effect, Frame, ImageItem, Item, LineItem, ShapeItem, ShapeKind, TextItem,
-    TextStyle,
+    Align, BackgroundFit, BackgroundImage, Clip, Effect, Frame, ImageItem, Item, LineItem, PathItem, ShapeItem, ShapeKind,
+    TextItem, TextStyle,
 };
 use crate::formula;
 use crate::ini::{self, Section};
+use crate::path;
 use crate::strftime::{self, DateTime};
 use crate::system::{NumberFormat, SystemProbe, format_value};
 use crate::vars::Variables;
+
+mod measures;
+mod meters;
+
+use measures::{Extra, Timer};
 
 /// Quem desenha mede: o motor responde com o DirectWrite e o WIC; os testes, com valores fixos.
 pub trait TextMeasurer {
@@ -38,6 +46,8 @@ enum MeasureKind {
     /// Plugin NowPlaying ou WebNowPlaying: o `PlayerType` diz qual campo. O `PlayerName` é
     /// ignorado: o Kage lê o que o Windows diz que está tocando, de qualquer player.
     NowPlaying(NowField),
+    /// Medidas das skins do Kage (`skin/measures.rs`).
+    Extra(Extra),
     Unsupported,
 }
 
@@ -122,6 +132,44 @@ struct Measure {
     max: f64,
     text: String,
     numeric: bool,
+    timer: Timer,
+}
+
+/// Uma opção que a skin oferece na janela do Kage (seção `[Kage]` do INI): a cidade do clima, a data
+/// da contagem. O que o usuário escolhe fica no `config.json`, não no arquivo da skin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkinOption {
+    /// Variável da skin.
+    pub name: String,
+    pub kind: OptionKind,
+    pub label: String,
+    pub help: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum OptionKind {
+    Text,
+    /// Data, com ou sem hora.
+    Date,
+    Toggle,
+    /// (texto, valor).
+    Choice(Vec<(String, String)>),
+}
+
+/// Caixa de digitar sobre a skin, aberta por um clique (`Measure=InputText`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputBox {
+    /// Esquerda, cima, largura e altura dentro da skin.
+    pub rect: (f32, f32, f32, f32),
+    pub face: String,
+    pub size_px: f32,
+    pub color: Color,
+    pub background: Color,
+    pub text: String,
+    pub multiline: bool,
+    /// Ação ao confirmar, com `$UserInput$` no lugar do que foi digitado.
+    pub action: String,
 }
 
 pub struct Skin {
@@ -140,9 +188,25 @@ pub struct Skin {
     fonts_dir: PathBuf,
     /// Onde cada medidor visível ficou no último desenho, na ordem de desenho (para o mouse).
     hits: Vec<(String, MeterRect)>,
+    /// Os medidores já postos no desenho que está sendo montado, para `[Medidor:W]` nos seguintes.
+    placed: RefCell<Vec<(String, MeterRect)>>,
     /// Tamanho do último desenho.
     size: (f32, f32),
+    /// Hora do último desenho, para o calendário e a Lua.
+    now: Option<DateTime>,
+    /// Relógio que só anda para a frente, em segundos, para os cronômetros.
+    clock: f64,
+    /// Valores passados das medidas que aparecem em gráficos.
+    graphed: Vec<String>,
+    history: HashMap<String, VecDeque<f64>>,
+    /// Faixas de som de cada medidor de ondas.
+    bands: HashMap<String, Vec<f32>>,
+    /// Ações que venceram (fim de cronômetro), para o motor executar.
+    pending: Vec<String>,
 }
+
+/// Idioma das skins do Kage quando ninguém diz outro.
+pub const DEFAULT_LANGUAGE: &str = "pt";
 
 /// O que o mouse fez em cima da skin (cada um tem a sua ação no INI).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,6 +257,20 @@ struct MeterRect {
 
 impl Skin {
     pub fn load(ini_path: &Path, skins_root: &Path) -> Result<Self, String> {
+        Self::load_with(ini_path, skins_root, DEFAULT_LANGUAGE, &BTreeMap::new())
+    }
+
+    /// Carrega a skin num idioma e com as escolhas do usuário (`saved`, por variável).
+    ///
+    /// O pacote pode trazer `@Resources\Idiomas\<idioma>.inc` com os textos em `[Variables]`. Em
+    /// português, o que estiver no `.ini` vence; nos outros idiomas vence a tradução, porque o
+    /// `.ini` do Relógio antigo traz os dias da semana escritos em português.
+    pub fn load_with(
+        ini_path: &Path,
+        skins_root: &Path,
+        language: &str,
+        saved: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
         let current_dir = ini_path.parent().ok_or("caminho da skin sem pasta")?.to_path_buf();
         let config = current_dir
             .strip_prefix(skins_root)
@@ -212,10 +290,26 @@ impl Skin {
         vars.set("SKINSPATH", &with_slash(skins_root));
         vars.set("@", &with_slash(&resources));
         vars.set("CRLF", "\n");
+        vars.set("KageLanguage", language);
 
         let mut sections: Vec<Section> = Vec::new();
         let mut warnings = Vec::new();
+        let words = resources.join("Idiomas").join(format!("{language}.inc"));
+        let translate = |sections: &mut Vec<Section>, vars: &mut Variables| {
+            if words.is_file() {
+                let _ = merge_file(&words, &current_dir, sections, vars, &mut Vec::new(), 1);
+            }
+        };
+        if language == DEFAULT_LANGUAGE {
+            translate(&mut sections, &mut vars);
+        }
         merge_file(ini_path, &current_dir, &mut sections, &mut vars, &mut warnings, 0)?;
+        if language != DEFAULT_LANGUAGE {
+            translate(&mut sections, &mut vars);
+        }
+        for (name, value) in saved {
+            vars.set(name, value);
+        }
 
         let mut skin = Self {
             config,
@@ -229,7 +323,14 @@ impl Skin {
             current_dir,
             fonts_dir: resources.join("Fonts"),
             hits: Vec::new(),
+            placed: RefCell::default(),
             size: (0.0, 0.0),
+            now: None,
+            clock: 0.0,
+            graphed: Vec::new(),
+            history: HashMap::new(),
+            bands: HashMap::new(),
+            pending: Vec::new(),
         };
         skin.update_ms = match skin.number("Rainmeter", "Update") {
             Some(ms) if ms < 0.0 => None,
@@ -239,7 +340,10 @@ impl Skin {
 
         for section in skin.sections.clone() {
             if let Some(kind) = skin.option(&section.name, "Measure") {
-                let kind = match kind.to_ascii_lowercase().as_str() {
+                let kind = kind.to_ascii_lowercase();
+                let extra = Extra::parse(&kind, &|key| skin.option(&section.name, key));
+                let kind = match kind.as_str() {
+                    _ if extra.is_some() => extra.map_or(MeasureKind::Unsupported, MeasureKind::Extra),
                     "time" => MeasureKind::Time,
                     "calc" => MeasureKind::Calc,
                     "cpu" => MeasureKind::Cpu,
@@ -264,7 +368,11 @@ impl Skin {
                     section: section.name.clone(),
                     // As do "tocando agora" têm texto próprio (3:05, o título...); o número fica
                     // para fórmulas, como no plugin do Rainmeter.
-                    numeric: !matches!(kind, MeasureKind::Time | MeasureKind::Unsupported | MeasureKind::NowPlaying(_)),
+                    numeric: match kind {
+                        MeasureKind::Time | MeasureKind::Unsupported | MeasureKind::NowPlaying(_) => false,
+                        MeasureKind::Extra(e) => !e.is_text(),
+                        _ => true,
+                    },
                     kind,
                     divider,
                     ticks: divider,
@@ -272,15 +380,92 @@ impl Skin {
                     min: 0.0,
                     max: 1.0,
                     text: String::new(),
+                    timer: Timer::default(),
                 });
             } else if let Some(kind) = skin.option(&section.name, "Meter") {
-                if !matches!(kind.to_ascii_lowercase().as_str(), "string" | "image" | "shape" | "bar") {
+                const KNOWN: [&str; 9] =
+                    ["string", "image", "shape", "bar", "line", "histogram", "spectrum", "calendar", "moon"];
+                if !KNOWN.contains(&kind.to_ascii_lowercase().as_str()) {
                     skin.warnings.push(format!("[{}] medidor {kind} ainda não suportado", section.name));
                 }
                 skin.meters.push(section.name.clone());
             }
         }
+        skin.graphed = skin.find_graphed();
         Ok(skin)
+    }
+
+    /// As opções que a skin oferece: `Option1=Variável | tipo | nome | explicação | escolhas`, com o
+    /// tipo `text`, `date`, `toggle` ou `choice` (escolhas em `Texto=valor; Texto=valor`).
+    pub fn options(&self) -> Vec<SkinOption> {
+        (1..)
+            .map_while(|n| self.option("Kage", &format!("Option{n}")))
+            .filter_map(|line| {
+                let parts: Vec<&str> = line.split('|').map(str::trim).collect();
+                let at = |i: usize| parts.get(i).copied().unwrap_or_default().to_string();
+                let kind = match at(1).to_ascii_lowercase().as_str() {
+                    "date" => OptionKind::Date,
+                    "toggle" => OptionKind::Toggle,
+                    "choice" => OptionKind::Choice(
+                        at(4).split(';').filter_map(|c| c.split_once('=')).map(|(t, v)| (t.trim().into(), v.trim().into())).collect(),
+                    ),
+                    _ => OptionKind::Text,
+                };
+                let name = at(0);
+                let value = self.variable(&name)?;
+                Some(SkinOption { name, kind, label: at(2), help: at(3), value })
+            })
+            .collect()
+    }
+
+    /// Põe os valores de exemplo da skin (`Example1=Variável=valor` em `[Kage]`): a nota e as tarefas do
+    /// card na janela do Kage, que vazias não diriam nada.
+    pub fn show_example(&mut self) {
+        let examples: Vec<String> = (1..).map_while(|n| self.option("Kage", &format!("Example{n}"))).collect();
+        for (name, value) in examples.iter().filter_map(|e| e.split_once('=')) {
+            self.vars.set(name.trim(), value.trim());
+        }
+    }
+
+    /// A caixa de digitar da medida: fica em cima do medidor `Over` e, ao confirmar, faz o
+    /// `Command1` (ou o número pedido em `ExecuteBatch 2`).
+    pub fn input_box(&self, measure: &str, command: &str) -> Option<InputBox> {
+        let m = self.measure(measure).filter(|m| m.kind == MeasureKind::Extra(Extra::Input))?;
+        let section = m.section.clone();
+        let batch: String = command.chars().filter(char::is_ascii_digit).collect();
+        let action = self.option(&section, &format!("Command{}", if batch.is_empty() { "1" } else { &batch }))?;
+        let over = self.option(&section, "Over").unwrap_or_default();
+        let place = self.hits.iter().find(|(name, _)| name.eq_ignore_ascii_case(&over)).map(|(_, r)| (r.left, r.top, r.w, r.h));
+        let number = |key: &str| self.number(&section, key).map(|n| n as f32);
+        let rect = place.unwrap_or((0.0, 0.0, self.size.0, self.size.1));
+        Some(InputBox {
+            rect: (
+                number("X").unwrap_or(rect.0),
+                number("Y").unwrap_or(rect.1),
+                number("W").unwrap_or(rect.2),
+                number("H").unwrap_or(rect.3),
+            ),
+            face: self.option(&section, "FontFace").filter(|f| !f.is_empty()).unwrap_or_else(|| "Segoe UI".into()),
+            size_px: number("FontSize").unwrap_or(10.0) * 4.0 / 3.0,
+            color: self.color(&section, "FontColor").unwrap_or(Color::WHITE),
+            background: self.color(&section, "SolidColor").unwrap_or(Color { r: 27, g: 27, b: 27, a: 255 }),
+            text: self.option(&section, "DefaultValue").unwrap_or_default(),
+            multiline: self.flag(&section, "Multiline", false),
+            action,
+        })
+    }
+
+    /// Pasta das fontes próprias do pacote.
+    pub fn fonts_dir(&self) -> &Path {
+        &self.fonts_dir
+    }
+
+    /// Medidas de um tipo, pelo nome dele no INI (para os comandos de volume e lixeira).
+    pub fn measure_is(&self, measure: &str, kinds: &[&str]) -> bool {
+        let named = |key: &str| {
+            self.option(measure, key).is_some_and(|v| kinds.iter().any(|k| v.trim().trim_end_matches(".dll").eq_ignore_ascii_case(k)))
+        };
+        named("Measure") || named("Plugin")
     }
 
     /// Define ou troca uma variável (o equivalente a `!SetVariable`).
@@ -294,7 +479,20 @@ impl Skin {
 
     /// Atualiza as medidas com a hora `now` e os valores do sistema, e monta o que desenhar.
     pub fn update(&mut self, now: &DateTime, measurer: &dyn TextMeasurer, system: &dyn SystemProbe) -> Frame {
+        self.now = Some(*now);
+        self.clock = system.clock();
         self.update_measures(now, system);
+        self.remember();
+        for (meter, count) in self.spectrum_requests() {
+            let bands = match count {
+                Some(count) => system.audio(count),
+                None => {
+                    let cores = system.info(crate::system::Info::Cores).parse().unwrap_or(1);
+                    (1..=cores).map(|n| (system.cpu_core(n) / 100.0) as f32).collect()
+                }
+            };
+            self.bands.insert(meter, bands);
+        }
         let (frame, hits) = self.build_frame(measurer);
         self.hits = hits;
         self.size = (frame.width, frame.height);
@@ -403,9 +601,10 @@ impl Skin {
 
     /// Variáveis de seção: `[Medida]` vira o valor da medida (o texto, ou o número sem zeros
     /// sobrando, já com o Substitute) e `[Medida:%]`, o percentual. O que não for nome de medida
-    /// fica como está, inclusive os `[!Bang ...]` das ações.
+    /// fica como está, inclusive os `[!Bang ...]` das ações. `[Medidor:X]`, `:Y`, `:W`, `:H`, `:XW` e
+    /// `:YH` são o lugar de um medidor que já foi posto: um título muda de largura com o idioma.
     fn section_vars(&self, text: &str) -> String {
-        if self.measures.is_empty() || !text.contains('[') {
+        if !text.contains('[') {
             return text.to_string();
         }
         let mut out = String::with_capacity(text.len());
@@ -423,20 +622,45 @@ impl Skin {
                 Some(m) => {
                     let value = match modifier.trim() {
                         "%" => plain_number(if m.max > m.min { (m.value - m.min) / (m.max - m.min) * 100.0 } else { 0.0 }),
+                        "state" => self.timer_state(m).to_string(),
+                        // `[Medida:0]`: o número com tantas casas, mesmo numa medida de texto.
+                        digits if digits.len() == 1 && digits.as_bytes()[0].is_ascii_digit() => {
+                            format!("{:.*}", usize::from(digits.as_bytes()[0] - b'0'), m.value)
+                        }
                         _ if !m.numeric => m.text.clone(),
                         _ => self.substituted(&m.section, plain_number(m.value)),
                     };
                     out.push_str(&value);
                     rest = &after[end + 1..];
                 }
-                None => {
-                    out.push('[');
-                    rest = after;
-                }
+                None => match self.place_of(name.trim(), modifier.trim()) {
+                    Some(value) => {
+                        out.push_str(&plain_number(value.into()));
+                        rest = &after[end + 1..];
+                    }
+                    None => {
+                        out.push('[');
+                        rest = after;
+                    }
+                },
             }
         }
         out.push_str(rest);
         out
+    }
+
+    fn place_of(&self, meter: &str, side: &str) -> Option<f32> {
+        let placed = self.placed.borrow();
+        let (_, r) = placed.iter().rev().find(|(name, _)| name.eq_ignore_ascii_case(meter))?;
+        Some(match side.to_ascii_uppercase().as_str() {
+            "X" => r.left,
+            "Y" => r.top,
+            "W" => r.w,
+            "H" => r.h,
+            "XW" => r.left + r.w,
+            "YH" => r.top + r.h,
+            _ => return None,
+        })
     }
 
     /// Regra do `Substitute`. Como a leitura do INI tira as aspas das pontas, o Rainmeter repõe
@@ -483,7 +707,12 @@ impl Skin {
             let (value, min, max, text) = match self.measures[i].kind {
                 MeasureKind::Time => {
                     let format = self.option(&section, "Format").unwrap_or_else(|| "%H:%M:%S".into());
-                    (0.0, 0.0, 1.0, strftime::format(&format, now))
+                    let zone = self.option(&section, "TimeZoneName").filter(|z| !z.is_empty());
+                    let there = zone.and_then(|z| system.time_in(&z)).unwrap_or(*now);
+                    let there = meters::shift_month(&there, self.number(&section, "MonthOffset").unwrap_or(0.0) as i32);
+                    let text = strftime::format(&format, &there);
+                    // "09" também vale 9, para os ponteiros e as contas.
+                    (text.trim().parse().unwrap_or(0.0), 0.0, 1.0, text)
                 }
                 MeasureKind::Calc => {
                     let expr = self.option(&section, "Formula").unwrap_or_default();
@@ -497,8 +726,8 @@ impl Skin {
                     (if total { size } else { used }, 0.0, size, String::new())
                 }
                 MeasureKind::FreeDiskSpace => {
-                    let drive = self.option(&section, "Drive").filter(|d| !d.is_empty()).unwrap_or_else(|| "C:".into());
-                    let (free, size) = system.disk(&drive).unwrap_or((0.0, 0.0));
+                    let drive = self.drive(&section, system).map(|d| d.letter);
+                    let (free, size) = drive.and_then(|d| system.disk(&d)).unwrap_or((0.0, 0.0));
                     (if total { size } else { free }, 0.0, size, String::new())
                 }
                 MeasureKind::NetIn | MeasureKind::NetOut | MeasureKind::NetTotal => {
@@ -511,6 +740,7 @@ impl Skin {
                     (value, 0.0, 0.0, String::new())
                 }
                 MeasureKind::NowPlaying(field) => now_playing_value(field, system.now_playing().as_ref()),
+                MeasureKind::Extra(extra) => self.extra_value(i, extra, now, system),
                 MeasureKind::Unsupported => (0.0, 0.0, 1.0, String::new()),
             };
             let min = self.number(&section, "MinValue").unwrap_or(min);
@@ -539,7 +769,12 @@ impl Skin {
         if !m.numeric {
             return m.text.clone();
         }
-        self.substituted(&m.section, format_value(m.value, m.min, m.max, format))
+        let mut text = format_value(m.value, m.min, m.max, format);
+        // Vírgula nos decimais, quando o idioma da skin pede (`Decimal=,` no arquivo de textos).
+        if self.vars.get("Decimal") == Some(",") {
+            text = text.replace('.', ",");
+        }
+        self.substituted(&m.section, text)
     }
 
     /// Texto depois do `Substitute` da seção (com `RegExpSubstitute=1`, cada par é uma expressão).
@@ -557,6 +792,7 @@ impl Skin {
         let mut hits = Vec::new();
         let mut previous = MeterRect::default();
         let (mut right, mut bottom) = (0f32, 0f32);
+        self.placed.borrow_mut().clear();
 
         for meter in &self.meters {
             let kind = self.option(meter, "Meter").unwrap_or_default().to_ascii_lowercase();
@@ -568,17 +804,24 @@ impl Skin {
                 "image" => self.image_meter(meter, x, y, measurer, &mut meter_items),
                 "shape" => self.shape_meter(meter, x, y, &mut meter_items),
                 "bar" => self.bar_meter(meter, x, y, &mut meter_items),
+                "line" => self.graph_meter(meter, x, y, false, &mut meter_items),
+                "histogram" => self.graph_meter(meter, x, y, true, &mut meter_items),
+                "spectrum" => self.spectrum_meter(meter, x, y, &mut meter_items),
+                "calendar" => self.calendar_meter(meter, x, y, &mut meter_items),
+                "moon" => self.moon_meter(meter, x, y, &mut meter_items),
                 _ => MeterRect { anchor_x: x, anchor_y: y, left: x, top: y, ..Default::default() },
             };
             if self.flag(meter, "Hidden", false) {
                 // Escondido: conta como anterior com W e H zerados, e o X dele ainda alarga a
                 // janela (Skin.cpp: UpdateRelativeMeters e ResizeWindow).
                 previous = MeterRect { w: 0.0, h: 0.0, ..rect };
+                self.placed.borrow_mut().push((meter.clone(), previous));
                 right = right.max(rect.anchor_x);
                 bottom = bottom.max(rect.anchor_y);
                 continue;
             }
             previous = rect;
+            self.placed.borrow_mut().push((meter.clone(), rect));
             hits.push((meter.clone(), rect));
             if let Some(color) = self.color(meter, "SolidColor").filter(|c| c.a > 0) {
                 items.push(Item::Shape(ShapeItem {
@@ -770,6 +1013,11 @@ impl Skin {
                 v_align,
                 antialias: self.flag(meter, "AntiAlias", false),
                 effect: effect.map(|e| (e, self.color(meter, "FontEffectColor").unwrap_or(Color::BLACK))),
+                clip: match self.number(meter, "ClipString").unwrap_or(0.0) as i32 {
+                    1 => Clip::Ellipsis,
+                    2 => Clip::Wrap,
+                    _ => Clip::None,
+                },
             }));
         }
         MeterRect { anchor_x: x, anchor_y: y, left, top, w: box_w, h: box_h }
@@ -799,7 +1047,7 @@ impl Skin {
         measurer: &dyn TextMeasurer,
         items: &mut Vec<Item>,
     ) -> MeterRect {
-        // Sem imagem, o medidor ocupa o W e H declarados (o separador do illustro é assim).
+        // Sem imagem, o medidor ocupa o W e H declarados (serve de separador).
         let declared = MeterRect {
             anchor_x: x,
             anchor_y: y,
@@ -822,7 +1070,9 @@ impl Skin {
             (None, None) => natural,
         };
         let alpha = self.number(meter, "ImageAlpha").unwrap_or(255.0).clamp(0.0, 255.0) as u8;
-        items.push(Item::Image(ImageItem { path, x, y, w, h, alpha }));
+        let radius = self.number(meter, "CornerRadius").unwrap_or(0.0).max(0.0) as f32;
+        let cover = self.number(meter, "PreserveAspectRatio") == Some(2.0);
+        items.push(Item::Image(ImageItem { path, x, y, w, h, alpha, radius, cover }));
         MeterRect { anchor_x: x, anchor_y: y, left: x, top: y, w, h }
     }
 
@@ -836,8 +1086,13 @@ impl Skin {
                 }
                 continue;
             };
-            let Some(item) = parse_shape(&definition, x, y) else { continue };
+            let named = |name: &str| self.option(meter, name);
+            let Some(item) = parse_shape(&definition, x, y, &named) else { continue };
             let (l, t, r, b) = match &item {
+                Item::Path(p) => match path::bounds(&p.segs) {
+                    Some(b) => b,
+                    None => continue,
+                },
                 Item::Shape(s) => (s.x, s.y, s.x + s.w, s.y + s.h),
                 Item::Line(l) => (l.from.0.min(l.to.0), l.from.1.min(l.to.1), l.from.0.max(l.to.0), l.from.1.max(l.to.1)),
                 _ => continue,
@@ -1106,15 +1361,30 @@ fn split_args(text: &str) -> Vec<String> {
 }
 
 /// `Rectangle 0,0,100,50,5 | Fill Color 0,0,0,128 | StrokeWidth 2 | Stroke Color 255,255,255`
-fn parse_shape(definition: &str, x: f32, y: f32) -> Option<Item> {
-    let mut parts = definition.split('|').map(str::trim);
-    let head = parts.next()?;
-    let (kind, args) = head.split_once(char::is_whitespace)?;
+///
+/// Além do Rectangle, Ellipse e Line do Rainmeter, as skins do Kage usam `Ring cx,cy,raio,início,volta`
+/// (em graus, 0 em cima), `Chamfer x,y,w,h,corte`, `Polyline x1,y1,x2,y2...` e `SvgPath x,y,escala; M0 0...`. `Extend Nome` traz
+/// os modificadores de outra opção do medidor (lida por `named`).
+fn parse_shape(definition: &str, x: f32, y: f32, named: &dyn Fn(&str) -> Option<String>) -> Option<Item> {
+    let (head, modifiers) = definition.split_once('|').unwrap_or((definition, ""));
+    let (kind, args) = head.trim().split_once(char::is_whitespace)?;
+    let (args, drawing) = args.split_once(';').unwrap_or((args, ""));
+    let mut parts: Vec<String> = Vec::new();
+    for part in modifiers.split('|').map(str::trim).filter(|p| !p.is_empty()) {
+        match part.get(..7).filter(|p| p.eq_ignore_ascii_case("extend ")) {
+            Some(_) => {
+                let extended = part[7..].split(',').filter_map(|name| named(name.trim()));
+                parts.extend(extended.flat_map(|o| o.split('|').map(|p| p.trim().to_string()).collect::<Vec<_>>()));
+            }
+            None => parts.push(part.to_string()),
+        }
+    }
     let nums: Vec<f32> = split_args(args).iter().map(|a| formula::number(a).unwrap_or(0.0) as f32).collect();
     let mut fill = Some(Color::WHITE);
     let mut stroke_color = Color::BLACK;
     let mut stroke_width = 1.0f32;
-    for modifier in parts {
+    let mut round = false;
+    for modifier in &parts {
         let lower = modifier.to_ascii_lowercase();
         if let Some(rest) = lower.strip_prefix("fill color") {
             fill = Color::parse(rest.trim());
@@ -1122,6 +1392,9 @@ fn parse_shape(definition: &str, x: f32, y: f32) -> Option<Item> {
             stroke_color = Color::parse(rest.trim()).unwrap_or(stroke_color);
         } else if let Some(rest) = lower.strip_prefix("strokewidth") {
             stroke_width = formula::number(rest.trim()).unwrap_or(1.0) as f32;
+        } else if lower.starts_with("stroke") && lower.ends_with("round") {
+            // StrokeStartCap, StrokeEndCap e StrokeLineJoin.
+            round = true;
         }
     }
     let stroke = (stroke_width > 0.0 && stroke_color.a > 0).then_some((stroke_color, stroke_width));
@@ -1153,7 +1426,24 @@ fn parse_shape(definition: &str, x: f32, y: f32) -> Option<Item> {
             to: (x + at(2), y + at(3)),
             color: stroke_color,
             width: stroke_width,
+            round,
         })),
+        "ring" => {
+            let segs = path::ring(x + at(0), y + at(1), at(2), at(3), if nums.len() > 4 { at(4) } else { 360.0 });
+            (!segs.is_empty()).then_some(Item::Path(PathItem { segs, fill: None, stroke, round }))
+        }
+        "chamfer" => {
+            let segs = path::chamfer(x + at(0), y + at(1), at(2), at(3), at(4));
+            Some(Item::Path(PathItem { segs, fill, stroke, round }))
+        }
+        "polyline" => {
+            let points: Vec<(f32, f32)> = nums.as_chunks::<2>().0.iter().map(|[px, py]| (x + px, y + py)).collect();
+            (points.len() > 1).then(|| Item::Path(PathItem { segs: path::polyline(&points), fill: None, stroke, round }))
+        }
+        "svgpath" => {
+            let segs = path::svg(drawing.trim(), x + at(0), y + at(1), if nums.len() > 2 { at(2) } else { 1.0 });
+            (!segs.is_empty()).then_some(Item::Path(PathItem { segs, fill, stroke, round }))
+        }
         _ => None,
     }
 }
@@ -1482,7 +1772,7 @@ MeasureName=D
     }
 
     #[test]
-    fn system_measures_like_illustro() {
+    fn system_measures_fill_bars_and_texts() {
         let ini_text = r#"[Rainmeter]
 [measureCPU]
 Measure=CPU

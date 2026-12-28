@@ -18,6 +18,83 @@ pub struct DateTime {
     pub day_of_year: u32,
 }
 
+impl DateTime {
+    /// Dias desde 01/01/1970 (conta de Howard Hinnant, sem fuso).
+    pub fn days(year: i32, month: u32, day: u32) -> i64 {
+        let y = i64::from(year) - i64::from(month <= 2);
+        let era = y.div_euclid(400);
+        let of_era = y - era * 400;
+        let of_year = (153 * (i64::from(month) + if month > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+        era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+    }
+
+    /// Segundos desde 01/01/1970, no relógio desta data.
+    pub fn seconds(&self) -> i64 {
+        Self::days(self.year, self.month, self.day) * 86_400
+            + i64::from(self.hour * 3600 + self.minute * 60 + self.second)
+    }
+
+    /// O contrário de [`DateTime::seconds`].
+    pub fn from_seconds(seconds: i64) -> Self {
+        let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400) as u32);
+        // A mesma conta de Hinnant, ao contrário: eras de 400 anos que começam em 1º de março.
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let of_era = z - era * 146_097;
+        let year_of_era = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+        let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let shifted = (5 * of_year + 2) / 153;
+        let day = (of_year - (153 * shifted + 2) / 5 + 1) as u32;
+        let month = if shifted < 10 { shifted + 3 } else { shifted - 9 } as u32;
+        let year = (year_of_era + era * 400 + i64::from(month <= 2)) as i32;
+        Self {
+            year,
+            month,
+            day,
+            weekday: Self::weekday_of(year, month, day),
+            hour: rest / 3600,
+            minute: rest / 60 % 60,
+            second: rest % 60,
+            day_of_year: (days - Self::days(year, 1, 1) + 1) as u32,
+        }
+    }
+
+    /// Dias do mês, de 28 a 31.
+    pub fn month_length(year: i32, month: u32) -> u32 {
+        let (next_year, next_month) = if month >= 12 { (year + 1, 1) } else { (year, month + 1) };
+        (Self::days(next_year, next_month, 1) - Self::days(year, month, 1)) as u32
+    }
+
+    /// Dia da semana, 0 = domingo.
+    pub fn weekday_of(year: i32, month: u32, day: u32) -> u32 {
+        (Self::days(year, month, day) + 4).rem_euclid(7) as u32
+    }
+
+    /// Lê `2027-01-31` ou `2027-01-31 18:30`, e também `31/01/2027`. O que não existe não passa.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (date, time) = text.trim().split_once([' ', 'T']).unwrap_or((text.trim(), ""));
+        let parts: Vec<i32> = date.split(['-', '/', '.']).map(|p| p.trim().parse().ok()).collect::<Option<_>>()?;
+        let [a, month, b] = parts[..] else { return None };
+        let (year, month, day) = if a > 31 { (a, month as u32, b as u32) } else { (b, month as u32, a as u32) };
+        if !(1601..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=Self::month_length(year, month)).contains(&day) {
+            return None;
+        }
+        let mut clock = time.split(':').map(|p| p.trim().parse::<u32>().ok());
+        let mut next = |max: u32| clock.next().flatten().unwrap_or(0).min(max);
+        let (hour, minute, second) = (next(23), next(59), next(59));
+        Some(Self {
+            year,
+            month,
+            day,
+            weekday: Self::weekday_of(year, month, day),
+            hour,
+            minute,
+            second,
+            day_of_year: (Self::days(year, month, day) - Self::days(year, 1, 1) + 1) as u32,
+        })
+    }
+}
+
 const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS: [&str; 12] = [
     "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
@@ -98,6 +175,28 @@ mod tests {
         assert_eq!(format("%d/%m %H", &t), "05/03 07");
         assert_eq!(format("%#d/%#m %#H", &t), "5/3 7");
         assert_eq!(format("%I %#I", &t), "07 7");
+    }
+
+    #[test]
+    fn calendar_math() {
+        assert_eq!(DateTime::days(1970, 1, 1), 0);
+        assert_eq!(DateTime::weekday_of(2026, 11, 13), 5, "sexta");
+        assert_eq!(DateTime::from_seconds(friday_evening().seconds()), friday_evening());
+        for seconds in [0, 951_782_400, 1_709_164_800, 1_798_761_599, -1] {
+            assert_eq!(DateTime::from_seconds(seconds).seconds(), seconds);
+        }
+        assert_eq!((DateTime::month_length(2028, 2), DateTime::month_length(2026, 12)), (29, 31));
+        assert_eq!(friday_evening().seconds() - DateTime::parse("2026-11-13").unwrap().seconds(), 20 * 3600 + 47 * 60 + 5);
+    }
+
+    #[test]
+    fn dates_are_read_in_both_orders() {
+        let new_year = DateTime::parse("2027-01-01 18:30").unwrap();
+        assert_eq!((new_year.day, new_year.hour, new_year.minute, new_year.day_of_year), (1, 18, 30, 1));
+        assert_eq!(DateTime::parse("31/12/2026").unwrap().day_of_year, 365);
+        for wrong in ["", "amanhã", "2026-13-01", "30/02/2026", "12/2026"] {
+            assert_eq!(DateTime::parse(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

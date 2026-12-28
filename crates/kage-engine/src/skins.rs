@@ -9,18 +9,21 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use kage_skins::{
-    Align, BackgroundFit, BackgroundImage, Color, DateTime, Effect, Frame, Item, ShapeKind, Skin,
-    TextMeasurer, TextStyle,
+    Align, BackgroundFit, BackgroundImage, Clip, Color, DateTime, Effect, Frame, ImageItem, Item, PathItem, Seg, ShapeKind,
+    Skin, SystemProbe, TextMeasurer, TextStyle,
 };
 use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_WINDING, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_BITMAP_OPTIONS_GDI_COMPATIBLE,
     D2D1_BITMAP_OPTIONS_TARGET,
-    D2D1_BITMAP_PROPERTIES1, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE,
-    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_MAP_OPTIONS_READ, D2D1_ROUNDED_RECT,
+    D2D1_BITMAP_BRUSH_PROPERTIES1, D2D1_BITMAP_PROPERTIES1, D2D1_BRUSH_PROPERTIES, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND,
+    D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINE_JOIN_MITER, D2D1_LINE_JOIN_ROUND,
+    D2D1_MAP_OPTIONS_READ, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, ID2D1Factory, ID2D1PathGeometry,
     D2D1_TEXT_ANTIALIAS_MODE_ALIASED, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1Bitmap1, ID2D1Image,
     ID2D1StrokeStyle,
 };
@@ -29,8 +32,8 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_FAR,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
+    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory,
     IDWriteFactory5, IDWriteFontCollection, IDWriteFontCollection1, IDWriteTextFormat,
     IDWriteTextLayout, IDWriteTextLayout1,
 };
@@ -42,7 +45,7 @@ use windows::Win32::Graphics::Imaging::{
 use windows::Win32::System::Com::StructuredStorage::IPropertyBag2;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows_core::{BOOL, HSTRING, Interface, Result, w};
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::gpu::Gpu;
 use crate::image::StillImage;
@@ -138,6 +141,21 @@ impl TextEngine {
             Ok(layout)
         }
     }
+
+    /// Reticências no que não cabe, com ou sem quebra de linha.
+    fn clip(&self, layout: &IDWriteTextLayout, clip: Clip) -> Result<()> {
+        if clip == Clip::None {
+            return Ok(());
+        }
+        let trimming = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() };
+        unsafe {
+            if clip == Clip::Wrap {
+                layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            }
+            let sign = self.factory.CreateEllipsisTrimmingSign(&layout.cast::<IDWriteTextFormat>()?)?;
+            layout.SetTrimming(&trimming, &sign)
+        }
+    }
 }
 
 /// Deslocamento horizontal do desenho na imitação do GDI (Canvas.cpp): à esquerda entra
@@ -203,8 +221,14 @@ pub struct ImageCache {
     bitmaps: HashMap<PathBuf, Option<ID2D1Bitmap1>>,
 }
 
+/// Passou disto, a memória começa de novo: cada música nova traz uma capa.
+const MAX_BITMAPS: usize = 48;
+
 impl ImageCache {
     fn get(&mut self, gpu: &Gpu, path: &Path) -> Option<ID2D1Bitmap1> {
+        if self.bitmaps.len() >= MAX_BITMAPS && !self.bitmaps.contains_key(path) {
+            self.bitmaps.clear();
+        }
         self.bitmaps
             .entry(path.to_path_buf())
             .or_insert_with(|| StillImage::open(gpu, path).ok().map(|i| i.bitmap))
@@ -241,9 +265,112 @@ pub fn render_layered(
     target: &ID2D1Bitmap1,
     frame: &Frame,
     images: &mut ImageCache,
+    scale: f32,
     present: &dyn Fn() -> Result<()>,
 ) -> Result<()> {
-    paint(text, gpu, target, frame, images, (0.0, 0.0), None, Some(present))
+    paint(text, gpu, target, frame, images, (0.0, 0.0), scale, Some(present))
+}
+
+/// Contorno do Direct2D a partir do que a skin pediu, deslocado para o lugar dela.
+fn geometry(factory: &ID2D1Factory, segs: &[Seg], origin: (f32, f32)) -> Result<ID2D1PathGeometry> {
+    let at = |x: f32, y: f32| Vector2 { X: origin.0 + x, Y: origin.1 + y };
+    unsafe {
+        let path = factory.CreatePathGeometry()?;
+        let sink = path.Open()?;
+        sink.SetFillMode(D2D1_FILL_MODE_WINDING);
+        // Depois de fechar um contorno, o próximo pode começar sem dizer onde: no mesmo ponto.
+        let (mut open, mut start) = (false, at(0.0, 0.0));
+        for seg in segs {
+            if let Seg::Move(x, y) = *seg {
+                if open {
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                start = at(x, y);
+                sink.BeginFigure(start, D2D1_FIGURE_BEGIN_FILLED);
+                open = true;
+                continue;
+            }
+            if !open {
+                sink.BeginFigure(start, D2D1_FIGURE_BEGIN_FILLED);
+                open = true;
+            }
+            match *seg {
+                Seg::Line(x, y) => sink.AddLine(at(x, y)),
+                Seg::Cubic([x1, y1, x2, y2, x, y]) => {
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: at(x1, y1), point2: at(x2, y2), point3: at(x, y) });
+                }
+                Seg::Close => {
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    open = false;
+                }
+                Seg::Move(..) => {}
+            }
+        }
+        if open {
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        }
+        sink.Close()?;
+        Ok(path)
+    }
+}
+
+/// Pontas e quinas redondas ou retas.
+fn stroke_style(factory: &ID2D1Factory, round: bool) -> Result<ID2D1StrokeStyle> {
+    let (cap, join) = if round { (D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND) } else { (D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER) };
+    let style = D2D1_STROKE_STYLE_PROPERTIES {
+        startCap: cap,
+        endCap: cap,
+        dashCap: cap,
+        lineJoin: join,
+        miterLimit: 10.0,
+        dashStyle: D2D1_DASH_STYLE_SOLID,
+        dashOffset: 0.0,
+    };
+    unsafe { factory.CreateStrokeStyle(&style, None) }
+}
+
+fn draw_path(gpu: &Gpu, p: &PathItem, origin: (f32, f32)) -> Result<()> {
+    let dc = &gpu.d2d;
+    unsafe {
+        let factory = dc.GetFactory()?;
+        let shape = geometry(&factory, &p.segs, origin)?;
+        if let Some(fill) = p.fill.filter(|c| c.a > 0) {
+            dc.FillGeometry(&shape, &dc.CreateSolidColorBrush(&color_f(fill), None)?, None);
+        }
+        if let Some((color, width)) = p.stroke {
+            dc.DrawGeometry(&shape, &dc.CreateSolidColorBrush(&color_f(color), None)?, width, &stroke_style(&factory, p.round)?);
+        }
+    }
+    Ok(())
+}
+
+/// Imagem com cantos arredondados (a capa do disco), cobrindo o retângulo inteiro se a skin pedir.
+fn draw_rounded(gpu: &Gpu, bitmap: &ID2D1Bitmap1, img: &ImageItem, origin: (f32, f32)) -> Result<()> {
+    let dc = &gpu.d2d;
+    let size = unsafe { bitmap.GetSize() };
+    let (sx, sy) = (img.w / size.width.max(1.0), img.h / size.height.max(1.0));
+    let (sx, sy) = if img.cover { (sx.max(sy), sx.max(sy)) } else { (sx, sy) };
+    let (left, top) = (origin.0 + img.x, origin.1 + img.y);
+    let place = Matrix3x2 {
+        M11: sx,
+        M12: 0.0,
+        M21: 0.0,
+        M22: sy,
+        M31: left + (img.w - size.width * sx) / 2.0,
+        M32: top + (img.h - size.height * sy) / 2.0,
+    };
+    let look = D2D1_BITMAP_BRUSH_PROPERTIES1 {
+        extendModeX: D2D1_EXTEND_MODE_CLAMP,
+        extendModeY: D2D1_EXTEND_MODE_CLAMP,
+        interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+    };
+    let brush = D2D1_BRUSH_PROPERTIES { opacity: f32::from(img.alpha) / 255.0, transform: place };
+    let rect = D2D_RECT_F { left, top, right: left + img.w, bottom: top + img.h };
+    unsafe {
+        let brush = dc.CreateBitmapBrush(bitmap, Some(&look), Some(&brush))?;
+        dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: img.radius, radiusY: img.radius }, &brush);
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -254,7 +381,7 @@ fn paint(
     frame: &Frame,
     images: &mut ImageCache,
     offset: (f32, f32),
-    backdrop: Option<Color>,
+    scale: f32,
     present: Option<&dyn Fn() -> Result<()>>,
 ) -> Result<()> {
     let dc = &gpu.d2d;
@@ -262,7 +389,9 @@ fn paint(
     unsafe {
         dc.SetTarget(target);
         dc.BeginDraw();
-        dc.Clear(Some(&color_f(backdrop.unwrap_or(Color { r: 0, g: 0, b: 0, a: 0 }))));
+        dc.Clear(Some(&color_f(Color { r: 0, g: 0, b: 0, a: 0 })));
+        // O "Tamanho" da skin aumenta o desenho, e não a imagem pronta: a letra continua nítida.
+        dc.SetTransform(&Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: 0.0, M32: 0.0 });
         if let Some(bg) = frame.background {
             let brush = dc.CreateSolidColorBrush(&color_f(bg), None)?;
             dc.FillRectangle(&D2D_RECT_F { left: ox, top: oy, right: ox + frame.width, bottom: oy + frame.height }, &brush);
@@ -277,6 +406,7 @@ fn paint(
                 Item::Text(t) => {
                     // O texto fica dentro do retângulo do medidor e o DirectWrite alinha.
                     let Ok(layout) = text.layout(&t.text, &t.style, false, (t.width, t.height)) else { continue };
+                    let _ = text.clip(&layout, t.clip);
                     let _ = layout.SetTextAlignment(match t.h_align {
                         Align::Start => DWRITE_TEXT_ALIGNMENT_LEADING,
                         Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -309,6 +439,10 @@ fn paint(
                 }
                 Item::Image(img) => {
                     let Some(bitmap) = images.get(gpu, &img.path) else { continue };
+                    if img.radius > 0.0 || img.cover {
+                        draw_rounded(gpu, &bitmap, img, (ox, oy))?;
+                        continue;
+                    }
                     let dest = D2D_RECT_F { left: ox + img.x, top: oy + img.y, right: ox + img.x + img.w, bottom: oy + img.y + img.h };
                     dc.DrawBitmap(&bitmap, Some(&dest), img.alpha as f32 / 255.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
                 }
@@ -343,18 +477,21 @@ fn paint(
                         }
                     }
                 }
+                Item::Path(p) => draw_path(gpu, p, (ox, oy))?,
                 Item::Line(l) => {
                     let brush = dc.CreateSolidColorBrush(&color_f(l.color), None)?;
+                    let style = if l.round { Some(stroke_style(&dc.GetFactory()?, true)?) } else { None };
                     dc.DrawLine(
                         Vector2 { X: ox + l.from.0, Y: oy + l.from.1 },
                         Vector2 { X: ox + l.to.0, Y: oy + l.to.1 },
                         &brush,
                         l.width,
-                        None::<&ID2D1StrokeStyle>,
+                        style.as_ref(),
                     );
                 }
             }
         }
+        dc.SetTransform(&Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 });
         // O DC do GDI só existe entre o BeginDraw e o EndDraw.
         let presented = present.map_or(Ok(()), |p| p());
         let done = dc.EndDraw(None, None);
@@ -436,21 +573,7 @@ pub fn place_skin(placement: Placement, size: (f32, f32)) -> (f32, f32) {
 }
 
 pub fn local_datetime() -> DateTime {
-    let t = unsafe { GetLocalTime() };
-    let (year, month, day) = (t.wYear as i32, t.wMonth as u32, t.wDay as u32);
-    const BEFORE: [u32; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    let day_of_year = BEFORE[(month.clamp(1, 12) - 1) as usize] + day + u32::from(leap && month > 2);
-    DateTime {
-        year,
-        month,
-        day,
-        weekday: t.wDayOfWeek as u32,
-        hour: t.wHour as u32,
-        minute: t.wMinute as u32,
-        second: t.wSecond as u32,
-        day_of_year,
-    }
+    crate::probe::computer::datetime(&unsafe { GetLocalTime() })
 }
 
 /// Traz a imagem da placa de vídeo para a memória: BGRA, sem sobra no fim das linhas.
@@ -502,10 +625,10 @@ fn crop(pixels: &[u8], width: usize, area: [usize; 4]) -> Vec<u8> {
 /// Desenha a skin em memória, no ritmo dela, e entrega cada imagem nova: largura, altura e os
 /// pixels RGBA com o alfa já multiplicado. Vai até `show` devolver `false`. A sobra vazia em volta
 /// fica de fora, para a skin aparecer no meio da visualização.
-pub fn preview(gpu: &Gpu, skin: &mut Skin, mut show: impl FnMut(u32, u32, &[u8]) -> bool) -> Result<()> {
+pub fn preview(gpu: &Gpu, skin: &mut Skin, language: &str, mut show: impl FnMut(u32, u32, &[u8]) -> bool) -> Result<()> {
     let text = TextEngine::new()?;
     let mut images = ImageCache::default();
-    let system = crate::sysinfo::WinSystem::default();
+    let system = crate::sysinfo::WinSystem::new(language);
     system.prime();
     let mut last: Option<Frame> = None;
     // Só cresce: um texto que encurta não faz a skin andar de lado.
@@ -515,7 +638,7 @@ pub fn preview(gpu: &Gpu, skin: &mut Skin, mut show: impl FnMut(u32, u32, &[u8])
         if last.as_ref() != Some(&frame) {
             let size = D2D_SIZE_U { width: frame.width.ceil().max(1.0) as u32, height: frame.height.ceil().max(1.0) as u32 };
             let target = unsafe { gpu.d2d.CreateBitmap(size, None, 0, &bitmap_props(D2D1_BITMAP_OPTIONS_TARGET))? };
-            paint(&text, gpu, &target, &frame, &mut images, (0.0, 0.0), None, None)?;
+            paint(&text, gpu, &target, &frame, &mut images, (0.0, 0.0), 1.0, None)?;
             let mut pixels = read_back(gpu, &target, size)?;
             pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
             let (width, height) = (size.width as usize, size.height as usize);
@@ -529,7 +652,7 @@ pub fn preview(gpu: &Gpu, skin: &mut Skin, mut show: impl FnMut(u32, u32, &[u8])
             last = Some(frame);
         }
         // Update=-1 no .ini: a skin só se desenha uma vez.
-        std::thread::sleep(Duration::from_millis(skin.update_ms.unwrap_or(60_000).max(100)));
+        std::thread::sleep(Duration::from_millis(skin.update_ms.unwrap_or(60_000).max(33)));
     }
 }
 
@@ -560,22 +683,25 @@ fn centered(pixels: &[u8], width: usize, margin: usize) -> (Vec<u8>, usize, usiz
     (framed, full_w, full_h)
 }
 
-/// Desenha a skin uma vez e salva em PNG, com fundo transparente e ela no meio.
-pub fn render_to_png(gpu: &Gpu, skin: &mut Skin, out: &Path) -> Result<(u32, u32)> {
+/// Desenha a skin e salva em PNG, com fundo transparente e ela no meio: a imagem do card na janela do
+/// Kage. `system` traz números de exemplo, senão a skin da música ou do clima sairia vazia.
+pub fn render_to_png(gpu: &Gpu, skin: &mut Skin, system: &dyn SystemProbe, now: &DateTime, out: &Path) -> Result<(u32, u32)> {
     let text = TextEngine::new()?;
     let mut images = ImageCache::default();
-    // CPU e rede precisam de duas leituras com um intervalo entre elas.
-    let system = crate::sysinfo::WinSystem::default();
-    system.prime();
-    std::thread::sleep(Duration::from_millis(500));
-    let frame = skin.update(&local_datetime(), &Measurer { text: &text, gpu }, &system);
+    let measurer = Measurer { text: &text, gpu };
+    // Os gráficos precisam de passado para ter o que mostrar.
+    let steps = if skin.has_graphs() { 160 } else { 1 };
+    let mut frame = skin.update(now, &measurer, system);
+    for _ in 1..steps {
+        frame = skin.update(now, &measurer, system);
+    }
     // Folga para o que passa um pouco da janela da skin; a margem da imagem é posta depois.
     const MARGIN: f32 = 24.0;
     let size = D2D_SIZE_U { width: (frame.width + MARGIN * 2.0) as u32, height: (frame.height + MARGIN * 2.0) as u32 };
     unsafe {
         let target = gpu.d2d.CreateBitmap(size, None, 0, &bitmap_props(D2D1_BITMAP_OPTIONS_TARGET))?;
         // Fundo transparente: a janela do Kage põe a prévia no card e também sobre o wallpaper.
-        paint(&text, gpu, &target, &frame, &mut images, (MARGIN, MARGIN), None, None)?;
+        paint(&text, gpu, &target, &frame, &mut images, (MARGIN, MARGIN), 1.0, None)?;
 
         let mut pixels = read_back(gpu, &target, size)?;
         straight_alpha(&mut pixels);

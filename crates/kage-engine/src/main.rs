@@ -26,11 +26,13 @@ mod desktop;
 mod from_config;
 mod gpu;
 mod image;
+mod input;
 mod layout;
 mod media;
 mod monitors;
 mod now_playing;
 mod pause;
+mod probe;
 #[cfg(test)]
 mod resume_probe;
 mod scene;
@@ -151,7 +153,15 @@ fn main() -> ExitCode {
     unsafe {
         let _ = windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS);
     }
-    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let mut raw: Vec<String> = std::env::args().skip(1).collect();
+    // As imagens da janela do Kage saem no idioma escolhido nela, ou no que vier em --language.
+    if raw.first().is_some_and(|a| a == "--render-skin" || a == "--preview-skin") {
+        let asked = raw.iter().position(|a| a == "--language").filter(|i| i + 1 < raw.len()).map(|i| raw.drain(i..i + 2).next_back());
+        kage_core::set_language(match asked.flatten() {
+            Some(code) => kage_core::Language::ALL.into_iter().find(|l| l.code() == code).unwrap_or_default(),
+            None => kage_core::Config::load_from(&kage_core::config_path()).map(|c| c.general.language).unwrap_or_default(),
+        });
+    }
     if raw.is_empty() {
         return exit_code(run_from_config());
     }
@@ -334,10 +344,12 @@ fn run(args: &Args) -> windows_core::Result<()> {
 }
 
 fn load_config() -> kage_core::Config {
-    kage_core::Config::load_from(&kage_core::config_path()).unwrap_or_else(|e| {
+    let config = kage_core::Config::load_from(&kage_core::config_path()).unwrap_or_else(|e| {
         log(&e);
         kage_core::Config::default()
-    })
+    });
+    kage_core::set_language(config.general.language);
+    config
 }
 
 /// As skins que o motor deve abrir (nenhuma com o desenho de skins desligado).
@@ -555,10 +567,19 @@ fn with_media_foundation(work: impl FnOnce() -> windows_core::Result<()>) -> win
 
 fn render_skin(ini: &Path, out: &Path, root: &Path) -> windows_core::Result<()> {
     let gpu = gpu::Gpu::new()?;
-    let mut skin = kage_skins::Skin::load(ini, root).map_err(|e| windows_core::Error::new(E_FAIL, e))?;
-    let (w, h) = skins::render_to_png(&gpu, &mut skin, out)?;
+    let mut skin = load_skin(ini, root)?;
+    skin.show_example();
+    // Imagem de exemplo no lugar da capa do disco.
+    let package = ini.strip_prefix(root).ok().and_then(|p| p.components().next()).map(|p| root.join(p));
+    let cover = package.map(|p| p.join("@Resources").join("Capa.png")).filter(|c| c.is_file());
+    let (w, h) = skins::render_to_png(&gpu, &mut skin, &kage_skins::Demo { cover, ..Default::default() }, &skins::local_datetime(), out)?;
     println!("Skin {} desenhada em {w}x{h}: {}", skin.config, out.display());
     Ok(())
+}
+
+fn load_skin(ini: &Path, root: &Path) -> windows_core::Result<kage_skins::Skin> {
+    kage_skins::Skin::load_with(ini, root, kage_core::language().code(), &Default::default())
+        .map_err(|e| windows_core::Error::new(E_FAIL, e))
 }
 
 /// Desenha a skin para a janela do Kage, sem pô-la na área de trabalho. Cada imagem sai como
@@ -570,10 +591,9 @@ fn preview_skin(ini: &Path) -> windows_core::Result<()> {
         std::process::exit(0);
     });
     let gpu = gpu::Gpu::new()?;
-    let mut skin =
-        kage_skins::Skin::load(ini, &skinhost::skins_root_for(ini)).map_err(|e| windows_core::Error::new(E_FAIL, e))?;
+    let mut skin = load_skin(ini, &skinhost::skins_root_for(ini))?;
     let mut out = std::io::stdout().lock();
-    skins::preview(&gpu, &mut skin, |width, height, pixels| {
+    skins::preview(&gpu, &mut skin, kage_core::language().code(), |width, height, pixels| {
         let header = [width.to_le_bytes(), height.to_le_bytes()].concat();
         out.write_all(&header).and_then(|_| out.write_all(pixels)).and_then(|_| out.flush()).is_ok()
     })

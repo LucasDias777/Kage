@@ -126,8 +126,11 @@ fn walk(root: &Path, dir: &Path, found: &mut Vec<(String, PathBuf)>, depth: usiz
     }
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let (mut inis, mut folders) = (Vec::new(), Vec::new());
-    for path in entries.flatten().map(|e| e.path()) {
-        if path.is_dir() {
+    for entry in entries.flatten() {
+        let path = entry.path();
+        // O tipo já vem na lista da pasta; só um atalho de pasta pede outra ida ao disco.
+        let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir() || kind.is_symlink() && path.is_dir());
+        if is_dir {
             if !path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('@')) {
                 folders.push(path);
             }
@@ -206,17 +209,17 @@ mod tests {
     #[test]
     fn lists_installed_configs_without_resources() {
         let root = std::env::temp_dir().join(format!("kage-installed-{}", std::process::id()));
-        for dir in ["Mond\\Clock", "Mond\\@Resources", "illustro\\Disk", "Vazia"] {
+        for dir in ["Mond\\Clock", "Mond\\@Resources", "Painel\\Disk", "Vazia"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         std::fs::write(root.join("Mond\\Clock\\Clock.ini"), "").unwrap();
         std::fs::write(root.join("Mond\\@Resources\\Variables.ini"), "").unwrap();
-        std::fs::write(root.join("illustro\\Disk\\Disk 2.ini"), "").unwrap();
-        std::fs::write(root.join("illustro\\Disk\\Disk 1.ini"), "").unwrap();
+        std::fs::write(root.join("Painel\\Disk\\Disk 2.ini"), "").unwrap();
+        std::fs::write(root.join("Painel\\Disk\\Disk 1.ini"), "").unwrap();
         let found = installed(&root);
         let names: Vec<&str> = found.iter().map(|(c, _)| c.as_str()).collect();
-        assert_eq!(names, vec!["illustro\\Disk", "Mond\\Clock"]);
-        assert!(found[0].1.ends_with("Disk 1.ini"), "o primeiro .ini em ordem");
+        assert_eq!(names, vec!["Mond\\Clock", "Painel\\Disk"]);
+        assert!(found[1].1.ends_with("Disk 1.ini"), "o primeiro .ini em ordem");
     }
 
     #[test]

@@ -11,6 +11,7 @@ mod monitor_id;
 pub mod release;
 
 pub use config::*;
+pub use kage_text::{Language, has_translation, language, set_language, t, tf};
 pub use monitor_id::*;
 
 use std::path::PathBuf;

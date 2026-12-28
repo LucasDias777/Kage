@@ -1,6 +1,6 @@
 //! O carrossel na janela: os tempos da lista e o resumo que aparece nas telas.
 
-use kage_core::Carousel;
+use kage_core::{Carousel, t, tf};
 
 /// Tempos oferecidos, parecidos com os da apresentação de slides do Windows.
 pub const TIMES: [(u64, &str); 10] = [
@@ -21,10 +21,15 @@ pub fn time_index(secs: u64) -> usize {
     (0..TIMES.len()).min_by_key(|&i| TIMES[i].0.abs_diff(secs)).unwrap_or(0)
 }
 
+/// O tempo da posição na lista, no idioma da tela.
+pub fn time_label(index: usize) -> &'static str {
+    t(TIMES[index].1)
+}
+
 pub fn note(c: &Carousel) -> String {
     match c.enabled {
-        true => format!("A cada {}", TIMES[time_index(c.every_secs)].1),
-        false => "Desligado".into(),
+        true => tf("A cada {}", &[&time_label(time_index(c.every_secs))]),
+        false => t("Desligado").into(),
     }
 }
 
@@ -39,6 +44,7 @@ mod tests {
         }
         assert_eq!(time_index(0), 0);
         assert_eq!(time_index(u64::MAX), 9);
+        assert!(TIMES.iter().all(|(_, label)| kage_core::has_translation(label)));
         assert!(TIMES.iter().any(|(secs, _)| *secs == Carousel::default().every_secs));
         assert_eq!(note(&Carousel { enabled: true, ..Default::default() }), "A cada 10 minutos");
         assert_eq!(note(&Carousel::default()), "Desligado");

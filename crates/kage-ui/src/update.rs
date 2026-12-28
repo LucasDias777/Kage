@@ -11,6 +11,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub use kage_core::release::{Asset, REPO, Release, current_version, is_newer, latest};
+use kage_core::{t, tf};
 use kage_core::release::http_client;
 use windows::Foundation::Uri;
 use windows::Security::Cryptography::Core::{HashAlgorithmNames, HashAlgorithmProvider};
@@ -46,26 +47,26 @@ pub fn download(release: &Release, dir: &Path, progress: impl Fn(u64, u64) + Clo
         .iter()
         .map(|name| release.assets.iter().find(|a| a.name.eq_ignore_ascii_case(name)))
         .collect::<Option<_>>()
-        .ok_or_else(|| format!("a versão {} não tem os arquivos do Kage", release.version))?;
+        .ok_or_else(|| tf("a versão {} não tem os arquivos do Kage", &[&release.version]))?;
     let total: u64 = wanted.iter().map(|a| a.size).sum();
     let staging = dir.join(STAGING);
     let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| format!("a pasta do Kage não aceita gravação ({e})"))?;
+    std::fs::create_dir_all(&staging).map_err(|e| tf("a pasta do Kage não aceita gravação ({})", &[&e]))?;
     let client = http_client().map_err(|e| e.message())?;
     let mut done = 0u64;
     let mut out = Vec::new();
     for asset in wanted {
         let bytes = fetch(&client, asset, done, total, progress.clone())?;
         if bytes.len() as u64 != asset.size {
-            return Err(format!("{} chegou incompleto ({} de {} bytes)", asset.name, bytes.len(), asset.size));
+            return Err(tf("{} chegou incompleto ({} de {} bytes)", &[&asset.name, &bytes.len(), &asset.size]));
         }
         if let Some(expected) = &asset.sha256
             && sha256(&bytes)? != *expected
         {
-            return Err(format!("{} não confere com o SHA-256 publicado", asset.name));
+            return Err(tf("{} não confere com o SHA-256 publicado", &[&asset.name]));
         }
         let path = staging.join(&asset.name);
-        std::fs::write(&path, &bytes).map_err(|e| format!("não gravou {} ({e})", asset.name))?;
+        std::fs::write(&path, &bytes).map_err(|e| tf("não gravou {} ({})", &[&asset.name, &e]))?;
         done += asset.size;
         progress(done, total);
         out.push(path);
@@ -74,12 +75,12 @@ pub fn download(release: &Release, dir: &Path, progress: impl Fn(u64, u64) + Clo
 }
 
 fn fetch(client: &HttpClient, asset: &Asset, before: u64, total: u64, progress: impl Fn(u64, u64) + Send + 'static) -> Result<Vec<u8>, String> {
-    let failed = |e: windows_core::Error| format!("o download de {} parou ({})", asset.name, e.message());
+    let failed = |e: windows_core::Error| tf("o download de {} parou ({})", &[&asset.name, &e.message()]);
     let uri = Uri::CreateUri(&HSTRING::from(asset.url.as_str())).map_err(failed)?;
     let response = client.GetWithOptionAsync(&uri, HttpCompletionOption::ResponseHeadersRead).and_then(|op| op.join()).map_err(failed)?;
     let status = response.StatusCode().map(|s| s.0).unwrap_or(0);
     if !(200..300).contains(&status) {
-        return Err(format!("o GitHub respondeu {status} ao baixar {}", asset.name));
+        return Err(tf("o GitHub respondeu {} ao baixar {}", &[&status, &asset.name]));
     }
     let reading: IAsyncOperationWithProgress<IBuffer, u64> = response.Content().and_then(|c| c.ReadAsBufferAsync()).map_err(failed)?;
     let _ = reading.SetProgress(&AsyncOperationProgressHandler::new(move |_, read| {
@@ -98,7 +99,7 @@ fn sha256(bytes: &[u8]) -> Result<String, String> {
         let digest = provider.HashData(&CryptographicBuffer::CreateFromByteArray(bytes)?)?;
         CryptographicBuffer::EncodeToHexString(&digest)
     })();
-    hash.map(|h| h.to_string().to_ascii_lowercase()).map_err(|e| format!("não calculou o SHA-256 ({})", e.message()))
+    hash.map(|h| h.to_string().to_ascii_lowercase()).map_err(|e| tf("não calculou o SHA-256 ({})", &[&e.message()]))
 }
 
 /// O `kage.exe` da pasta abre e responde?
@@ -106,7 +107,7 @@ pub fn check(dir: &Path) -> Result<(), String> {
     let mut process = Command::new(dir.join(FILES[0]))
         .arg(CHECK_ARG)
         .spawn()
-        .map_err(|e| format!("a versão nova não abriu neste PC (erro {})", e.raw_os_error().unwrap_or_default()))?;
+        .map_err(|e| tf("a versão nova não abriu neste PC (erro {})", &[&e.raw_os_error().unwrap_or_default()]))?;
     let start = Instant::now();
     loop {
         match process.try_wait() {
@@ -115,7 +116,7 @@ pub fn check(dir: &Path) -> Result<(), String> {
             _ => {
                 let _ = process.kill();
                 let _ = process.wait();
-                return Err("a versão nova não abriu neste PC".into());
+                return Err(t("a versão nova não abriu neste PC").into());
             }
         }
     }
@@ -138,12 +139,12 @@ pub fn install(dir: &Path, downloaded: &[PathBuf], check: impl Fn(&Path) -> Resu
             && let Err(e) = std::fs::rename(&target, &old)
         {
             undo(&swapped);
-            return Err(format!("não conseguiu trocar {} ({e})", name.to_string_lossy()));
+            return Err(tf("não conseguiu trocar {} ({})", &[&name.to_string_lossy(), &e]));
         }
         if let Err(e) = std::fs::rename(new, &target) {
             let _ = std::fs::rename(&old, &target);
             undo(&swapped);
-            return Err(format!("não conseguiu trocar {} ({e})", name.to_string_lossy()));
+            return Err(tf("não conseguiu trocar {} ({})", &[&name.to_string_lossy(), &e]));
         }
         swapped.push((target, old));
     }

@@ -2,7 +2,7 @@
 // A lógica fica em src/main.rs.
 
 import { Palette } from "std-widgets.slint";
-import { Theme, WallpaperItem, MonitorItem, SkinCard, NavCount, BackdropItem, AppRuleItem, ReleaseNote, WindowSpot, Pointer, Search, AddItem, PackSkin, CarouselItem } from "theme.slint";
+import { Theme, WallpaperItem, MonitorItem, SkinCard, NavCount, SkinChoice, BackdropItem, AppRuleItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem } from "theme.slint";
 import {
     Icon, IconButton, CaptionButton, TabRow, TopTab, TextBox, MenuEntry, MenuSeparator, Flyout, DropDown, ToggleSwitch, Check,
     RangeSlider, PausePlay, Segmented, PrimaryButton, SecondaryButton, TextButton, SoonBadge, SectionHeader, SettingsSection, SettingsCard,
@@ -14,7 +14,214 @@ import { CarouselDialog } from "carousel-dialog.slint";
 import { UpdateCard } from "update-card.slint";
 import { UseDialog, SkinScreensDialog, MonitorsDialog } from "screens.slint";
 
-export { Theme, WallpaperItem, MonitorItem, SkinCard, NavCount, BackdropItem, AppRuleItem, ReleaseNote, WindowSpot, Pointer, Search, AddItem, PackSkin, CarouselItem }
+export { Theme, WallpaperItem, MonitorItem, SkinCard, NavCount, SkinChoice, BackdropItem, AppRuleItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem }
+
+// Um número do motor, com o ícone do que ele mede.
+component EngineNumber inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> value;
+    spacing: 7px;
+    VerticalLayout {
+        alignment: center;
+        Icon {
+            width: 14px;
+            height: 14px;
+            source: root.icon;
+            colorize: Theme.muted;
+        }
+    }
+    Text {
+        accessible-role: none;
+        text: root.value;
+        color: Theme.text;
+        font-size: 12px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+}
+
+// Pé do menu, igual na biblioteca e nas skins: quantas skins estão ligadas e o motor com a RAM e a CPU
+// dele. O main.rs renova a cada 2 s. Com a barra fechada, os mesmos números em pé.
+component MenuFooter inherits Rectangle {
+    in property <int> skins-on;
+    in property <int> skins-max;
+    in property <bool> running;
+    in property <string> memory;
+    in property <string> cpu;
+    in property <float> open: 1;
+    // (o mouse está em cima, altura na janela, o que dizer).
+    callback hovering(bool, length, string);
+    property <string> skins-words: @tr("{} de {} skins ligadas", root.skins-on, root.skins-max);
+    property <string> engine-words: !root.running ? @tr("Motor parado") : @tr("Motor ativo") + (root.memory == "" ? "" : ", RAM " + root.memory) + (root.cpu == "" ? "" : ", CPU " + root.cpu);
+    height: 66px + (1 - root.open) * 20px;
+    if root.open > 0.5: VerticalLayout {
+        opacity: (root.open - 0.5) * 2;
+        spacing: 6px;
+        HorizontalLayout {
+            accessible-role: text;
+            accessible-label: root.skins-words;
+            padding-left: 2px;
+            padding-right: 2px;
+            spacing: 8px;
+            height: 24px;
+            words := Text {
+                accessible-role: none;
+                text: @tr("Skins ligadas");
+                color: Theme.secondary;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            // Na barra estreita, o texto inteiro vale mais que os tracinhos.
+            if root.width >= words.preferred-width + number.preferred-width + 87px: VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 3px;
+                    for place in root.skins-max: Rectangle {
+                        width: 11px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: place < root.skins-on ? Theme.accent-text : Theme.stroke;
+                    }
+                }
+            }
+            number := Text {
+                accessible-role: none;
+                text: @tr("{} de {}", root.skins-on, root.skins-max);
+                color: Theme.text;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            accessible-role: text;
+            accessible-label: root.engine-words;
+            height: 36px;
+            border-radius: 4px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.stroke;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 10px;
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: root.running ? #3fb950 : Theme.muted;
+                    }
+                }
+                // Sem número ainda (motor parado ou acabando de ligar), diz em palavras.
+                if !root.running || root.memory == "": Text {
+                    accessible-role: none;
+                    text: root.running ? @tr("Motor ativo") : @tr("Motor parado");
+                    color: Theme.secondary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if root.running && root.memory != "": EngineNumber {
+                    icon: @image-url("icons/memory-stick.svg");
+                    value: root.memory;
+                }
+                if root.running && root.cpu != "": VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 1px;
+                        height: 14px;
+                        background: Theme.stroke;
+                    }
+                }
+                if root.running && root.cpu != "": EngineNumber {
+                    icon: @image-url("icons/cpu.svg");
+                    value: root.cpu;
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+    if root.open <= 0.5: VerticalLayout {
+        opacity: 1 - root.open * 2;
+        spacing: 6px;
+        Text {
+            accessible-label: root.skins-words;
+            height: 18px;
+            text: root.skins-on + "/" + root.skins-max;
+            color: Theme.secondary;
+            font-size: 11px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            TouchArea { changed has-hover => { root.hovering(self.has-hover, self.absolute-position.y - 6px, root.skins-words); } }
+        }
+        Rectangle {
+            accessible-role: text;
+            accessible-label: root.engine-words;
+            height: 62px;
+            border-radius: 4px;
+            clip: true;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.stroke;
+            VerticalLayout {
+                padding-top: 9px;
+                padding-bottom: 7px;
+                spacing: 3px;
+                HorizontalLayout {
+                    alignment: center;
+                    height: 8px;
+                    Rectangle {
+                        width: 8px;
+                        border-radius: 4px;
+                        background: root.running ? #3fb950 : Theme.muted;
+                    }
+                }
+                for value in [root.memory, root.cpu]: Text {
+                    accessible-role: none;
+                    text: root.running ? value : "";
+                    color: Theme.text;
+                    font-size: 10px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            TouchArea { changed has-hover => { root.hovering(self.has-hover, self.absolute-position.y + 16px, root.engine-words); } }
+        }
+    }
+}
+
+// A seta redonda montada na linha da barra, sempre na mesma altura: é o mesmo ponto de clique com ela
+// aberta ou fechada, e só a seta vira de lado.
+component MenuToggle inherits Rectangle {
+    in property <bool> closed;
+    callback clicked;
+    accessible-role: button;
+    accessible-label: root.closed ? @tr("Abrir o menu") : @tr("Recolher o menu");
+    accessible-action-default => { root.clicked(); }
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: touch.has-hover ? Theme.control-hover : Theme.control;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.muted : Theme.control-stroke;
+    Icon {
+        width: 14px;
+        height: 14px;
+        source: root.closed ? @image-url("icons/chevron-right.svg") : @image-url("icons/chevron-left.svg");
+        colorize: touch.has-hover ? Theme.text : Theme.secondary;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
 
 component WallpaperCard inherits Rectangle {
     in property <WallpaperItem> item;
@@ -28,25 +235,29 @@ component WallpaperCard inherits Rectangle {
     callback trash();
     callback edit();
     accessible-role: button;
-    accessible-label: "Aplicar " + item.title;
+    accessible-label: @tr("Aplicar {}", item.title);
+    accessible-description: item.kind;
     accessible-action-default => { root.apply(); }
-    width: 270px;
-    height: 196px;
+    // A largura vem da grade; a foto acompanha, na mesma proporção.
+    in property <length> picture: 152px;
+    height: root.picture + 44px;
     Rectangle {
         width: parent.width;
-        height: 152px;
+        height: root.picture;
         y: 0;
-        border-radius: 4px;
-        clip: true;
-        background: Theme.card;
         if item.has-thumb: Image {
             width: parent.width;
             height: parent.height;
             source: item.thumb;
             image-fit: cover;
         }
-        if !item.has-thumb: Text {
-            text: "Gerando miniatura…";
+        // Só onde ainda não há foto: por baixo dela, seria pintado à toa.
+        if !item.has-thumb: Rectangle {
+            border-radius: 4px;
+            background: Theme.card;
+        }
+        if !item.has-thumb && !item.waiting: Text {
+            text: @tr("Gerando miniatura…");
             color: Theme.muted;
         }
         Badge {
@@ -60,13 +271,15 @@ component WallpaperCard inherits Rectangle {
             height: 3px;
             background: Theme.accent-text;
         }
-        Rectangle {
+        // Só existe com o mouse em cima: transparente, seria pintado do mesmo jeito.
+        if touch.has-hover: Rectangle {
             border-radius: 4px;
-            background: touch.has-hover ? #ffffff10 : transparent;
+            background: #ffffff10;
         }
     }
     Text {
-        y: 162px;
+        accessible-role: none;
+        y: root.picture + 10px;
         width: parent.width;
         text: item.title;
         color: Theme.text;
@@ -79,13 +292,13 @@ component WallpaperCard inherits Rectangle {
     }
     CardButton {
         x: parent.width - 42px;
-        y: 152px - 42px;
-        tip: "Opções de " + item.title;
+        y: root.picture - 42px;
+        tip: @tr("Opções de {}", item.title);
         clicked => { menu.show(); }
     }
     menu := PopupWindow {
         x: parent.width - 250px;
-        y: 152px - 4px;
+        y: root.picture - 4px;
         width: 250px;
         height: 9 * 36px + 10 * 2px + 1px + 8px;
         Flyout { }
@@ -94,49 +307,49 @@ component WallpaperCard inherits Rectangle {
             spacing: 2px;
             MenuEntry {
                 icon: @image-url("icons/info.svg");
-                text: "Sobre";
+                text: @tr("Sobre");
                 clicked => { menu.close(); root.about(); }
             }
             MenuEntry {
                 icon: @image-url("icons/monitor-check.svg");
-                text: "Definir como wallpaper";
+                text: @tr("Definir como wallpaper");
                 clicked => { menu.close(); root.apply(); }
             }
             MenuEntry {
                 icon: @image-url("icons/eye.svg");
-                text: "Visualização do wallpaper";
+                text: @tr("Visualização do wallpaper");
                 clicked => { menu.close(); root.preview(); }
             }
             MenuEntry {
                 icon: @image-url("icons/sliders-vertical.svg");
-                text: "Customizar";
+                text: @tr("Customizar");
                 clicked => { menu.close(); root.customize(); }
             }
             MenuEntry {
                 icon: @image-url("icons/folder.svg");
-                text: "Mostrar na pasta";
+                text: @tr("Mostrar na pasta");
                 clicked => { menu.close(); root.reveal(); }
             }
             MenuEntry {
                 icon: @image-url("icons/share.svg");
-                text: "Compartilhar";
+                text: @tr("Compartilhar");
                 clicked => { menu.close(); root.share(); }
             }
             MenuSeparator { }
             MenuEntry {
                 icon: @image-url("icons/folder-output.svg");
-                text: "Remover da biblioteca";
+                text: @tr("Remover da biblioteca");
                 clicked => { menu.close(); root.remove(); }
             }
             MenuEntry {
                 icon: @image-url("icons/trash.svg");
-                text: "Mover para a Lixeira";
+                text: @tr("Mover para a Lixeira");
                 danger: true;
                 clicked => { menu.close(); root.trash(); }
             }
             MenuEntry {
                 icon: @image-url("icons/pencil.svg");
-                text: "Editar";
+                text: @tr("Editar");
                 clicked => { menu.close(); root.edit(); }
             }
         }
@@ -154,27 +367,28 @@ component SkinCardView inherits Rectangle {
     callback off();
     callback hide();
     accessible-role: button;
-    accessible-label: "Escolher as telas de " + item.name;
+    accessible-label: @tr("Escolher as telas de {}", item.name);
+    accessible-description: item.suite + (item.active ? " · " + item.screens : "");
     accessible-action-default => { root.open(); }
-    width: 270px;
-    height: 196px;
+    // A largura vem da grade; a foto acompanha, na mesma proporção.
+    in property <length> picture: 152px;
+    height: root.picture + 44px;
     Rectangle {
         width: parent.width;
-        height: 152px;
+        height: root.picture;
         y: 0;
         border-radius: 4px;
-        clip: true;
         background: Theme.preview;
         if item.has-preview: Image {
             x: 12px;
-            y: 30px;
+            y: 22px;
             width: parent.width - 24px;
-            height: parent.height - 60px;
+            height: parent.height - 44px;
             source: item.preview;
             image-fit: contain;
         }
-        if !item.has-preview: Text {
-            text: "Gerando prévia…";
+        if !item.has-preview && !item.waiting: Text {
+            text: @tr("Gerando prévia…");
             color: #8b939b;
         }
         Badge {
@@ -187,7 +401,7 @@ component SkinCardView inherits Rectangle {
             y: 12px;
             width: 16px;
             height: 16px;
-            source: @image-url("icons/star.svg");
+            source: Drawn.star;
             colorize: #f5c451;
         }
         if item.active: Badge {
@@ -201,13 +415,15 @@ component SkinCardView inherits Rectangle {
             height: 3px;
             background: Theme.accent-text;
         }
-        Rectangle {
+        // Só existe com o mouse em cima: transparente, seria pintado do mesmo jeito.
+        if touch.has-hover: Rectangle {
             border-radius: 4px;
-            background: touch.has-hover ? #ffffff10 : transparent;
+            background: #ffffff10;
         }
     }
     Text {
-        y: 162px;
+        accessible-role: none;
+        y: root.picture + 10px;
         width: parent.width;
         text: item.name;
         color: Theme.text;
@@ -220,13 +436,13 @@ component SkinCardView inherits Rectangle {
     }
     CardButton {
         x: parent.width - 42px;
-        y: 152px - 42px;
-        tip: "Opções de " + item.name;
+        y: root.picture - 42px;
+        tip: @tr("Opções de {}", item.name);
         clicked => { menu.show(); }
     }
     menu := PopupWindow {
         x: parent.width - 250px;
-        y: 152px - 4px;
+        y: root.picture - 4px;
         width: 250px;
         height: 8 * 36px + 9 * 2px + 1px + 8px;
         Flyout { }
@@ -235,43 +451,43 @@ component SkinCardView inherits Rectangle {
             spacing: 2px;
             MenuEntry {
                 icon: @image-url("icons/monitor.svg");
-                text: "Escolher telas";
+                text: @tr("Escolher telas");
                 clicked => { menu.close(); root.open(); }
             }
             MenuEntry {
                 icon: @image-url("icons/eye.svg");
-                text: "Visualização da skin";
+                text: @tr("Visualização da skin");
                 clicked => { menu.close(); root.view(); }
             }
             MenuEntry {
                 icon: @image-url("icons/settings.svg");
-                text: "Configurar a skin";
+                text: @tr("Configurar a skin");
                 clicked => { menu.close(); root.settings(); }
             }
             MenuEntry {
                 icon: @image-url("icons/pencil.svg");
-                text: "Editar skin";
+                text: @tr("Editar skin");
                 clicked => { menu.close(); root.edit(); }
             }
             MenuEntry {
                 icon: @image-url("icons/folder.svg");
-                text: "Abrir pasta";
+                text: @tr("Abrir pasta");
                 clicked => { menu.close(); root.folder(); }
             }
             MenuEntry {
                 icon: @image-url("icons/star.svg");
-                text: item.favorite ? "Tirar dos favoritos" : "Favoritar";
+                text: item.favorite ? @tr("Tirar dos favoritos") : @tr("Favoritar");
                 clicked => { menu.close(); root.favorite(); }
             }
             MenuEntry {
                 icon: @image-url("icons/eye-off.svg");
-                text: "Remover da lista";
+                text: @tr("Remover da lista");
                 clicked => { menu.close(); root.hide(); }
             }
             MenuSeparator { }
             MenuEntry {
                 icon: @image-url("icons/power.svg");
-                text: "Desligar em todas as telas";
+                text: @tr("Desligar em todas as telas");
                 danger: true;
                 clicked => { menu.close(); root.off(); }
             }
@@ -332,7 +548,7 @@ component BackdropRow inherits Rectangle {
             alignment: center;
             ChevronButton {
                 icon: @image-url("icons/trash.svg");
-                tip: "Tirar " + item.title;
+                tip: @tr("Tirar {}", item.title);
                 clicked => { root.remove(); }
             }
         }
@@ -342,8 +558,8 @@ component BackdropRow inherits Rectangle {
 export component App inherits Window {
     title: "Kage";
     icon: @image-url("../../../assets/brand/kage-icon-256.png");
-    // Tamanho original: o da primeira vez e o do "Voltar ao padrão". Na largura cabem 4 cards por
-    // fileira sem sobra: 249 do menu, 64 de margens, 4 de 270 com 16 entre eles e 3 de folga.
+    // Tamanho original: o da primeira vez e o do "Voltar ao padrão". Na largura cabem 4 cards de 270
+    // por fileira: 249 do menu, 64 de margens e 16 entre eles.
     out property <length> default-width: 1444px;
     out property <length> default-height: 900px;
     property <string> default-size: Math.round(root.default-width / 1px) + " × " + Math.round(root.default-height / 1px);
@@ -364,7 +580,7 @@ export component App inherits Window {
     in-out property <string> skin-search-text;
     callback skin-search-changed(string);
     // A busca das configurações vale para a aba aberta: outra aba começa inteira.
-    property <[string]> settings-tabs: ["Geral", "Desempenho", "Plano de Fundo", "Protetor de Tela", "Sistema"];
+    property <[string]> settings-tabs: [@tr("Geral"), @tr("Desempenho"), @tr("Plano de Fundo"), @tr("Protetor de Tela"), @tr("Sistema")];
     property <string> settings-place: root.settings-open ? root.settings-tab : "";
     changed settings-place => { Search.settings = ""; }
     function clear-search() {
@@ -516,7 +732,7 @@ export component App inherits Window {
     in-out property <int> skin-filter;
     in property <[NavCount]> skin-filters;
     in property <int> active-skins;
-    in property <int> max-skins: 3;
+    in property <int> max-skins: 5;
     in property <int> hidden-skins;
     callback show-hidden-skins();
     in-out property <bool> skin-detail-open;
@@ -533,6 +749,11 @@ export component App inherits Window {
     in property <string> s-y;
     in property <[string]> s-variants;
     in-out property <int> s-variant;
+    in property <float> s-scale: 100;
+    in property <[SkinChoice]> s-options;
+    callback set-skin-scale(float);
+    // (opção, texto digitado, posição na lista ou 0 e 1)
+    callback set-skin-choice(string, string, int);
     in-out property <int> s-alpha;
     in-out property <int> s-layer;
     in-out property <int> s-hover;
@@ -543,11 +764,17 @@ export component App inherits Window {
     in-out property <bool> s-save;
 
     // Geral e sistema
+    // 0 português, 1 inglês, 2 espanhol
+    in-out property <int> language;
+    callback set-language(int);
     in-out property <int> theme-choice;
     in property <[BackdropItem]> backdrops;
     in-out property <int> backdrop-choice;
     in-out property <bool> start-with-windows;
     in property <bool> engine-running;
+    // "200 MB" e "0,3%", no pé do menu; os dois juntos, no cartão do motor em Configurações.
+    in property <string> engine-memory;
+    in property <string> engine-cpu;
     in property <string> engine-detail;
     in property <string> data-path;
     in property <string> toast;
@@ -612,7 +839,41 @@ export component App inherits Window {
     callback stop-engine();
     callback open-data-folder();
     callback open-log();
+    // Barra da esquerda da biblioteca e das skins: aberta na largura escolhida, ou só com os ícones.
+    out property <length> menu-default: 248px;
+    in-out property <bool> menu-closed;
+    in-out property <length> menu-width: 248px;
+    // A largura só anda aos poucos quando se clica: arrastando a borda, ela acompanha o mouse.
+    property <bool> menu-moves;
+    property <length> menu-shown: root.menu-closed ? 56px : root.menu-width;
+    animate menu-shown { duration: root.menu-moves ? Theme.slide : 0ms; easing: ease-out; }
+    property <float> menu-open: Math.clamp((root.menu-shown - 56px) / (root.menu-width - 56px), 0, 1);
+    property <length> menu-margin: 8px + root.menu-open * 8px;
+    property <string> menu-tip;
+    property <length> menu-tip-y;
+    callback menu-changed();
+    public function toggle-menu() {
+        if !root.settings-open && root.dialog == 0 {
+            root.menu-tip = "";
+            root.menu-moves = true;
+            root.menu-closed = !root.menu-closed;
+            root.menu-changed();
+        }
+    }
+    function point-menu(on: bool, y: length, words: string) {
+        if on {
+            root.menu-tip = words;
+            root.menu-tip-y = y;
+        } else if root.menu-tip == words {
+            root.menu-tip = "";
+        }
+    }
     callback refresh-library();
+    // (primeiro card, quantos) à vista: as fotos em volta já vão sendo abertas.
+    callback library-at(int, int);
+    callback skins-at(int, int);
+    // Largura dos cards agora: as fotos são refeitas nesse tamanho quando ela para de mudar.
+    callback cards-sized(length);
 
     // Atualização pelo GitHub. Estados: 0 ainda não procurou, 1 procurando, 2 em dia,
     // 3 versão nova, 4 baixando, 5 instalando, 6 erro.
@@ -682,17 +943,17 @@ export component App inherits Window {
                 Rectangle { horizontal-stretch: 1; }
                 CaptionButton {
                     glyph: "\u{E921}";
-                    tip: "Minimizar";
+                    tip: @tr("Minimizar");
                     clicked => { root.minimize-window(); }
                 }
                 CaptionButton {
                     glyph: root.is-maximized ? "\u{E923}" : "\u{E922}";
-                    tip: root.is-maximized ? "Restaurar" : "Maximizar";
+                    tip: root.is-maximized ? @tr("Restaurar") : @tr("Maximizar");
                     clicked => { root.toggle-maximize(); }
                 }
                 CaptionButton {
                     glyph: "\u{E8BB}";
-                    tip: "Fechar";
+                    tip: @tr("Fechar");
                     close: true;
                     clicked => { root.close-window(); }
                 }
@@ -702,7 +963,7 @@ export component App inherits Window {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 width: 340px;
-                placeholder: "Pesquisar em Minha biblioteca";
+                placeholder: @tr("Pesquisar em Minha biblioteca");
                 trailing-icon: @image-url("icons/search.svg");
                 text <=> root.search-text;
                 edited(text) => { root.search-changed(text); }
@@ -711,7 +972,7 @@ export component App inherits Window {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 width: 340px;
-                placeholder: "Pesquisar em Minhas skins";
+                placeholder: @tr("Pesquisar em Minhas skins");
                 trailing-icon: @image-url("icons/search.svg");
                 text <=> root.skin-search-text;
                 edited(text) => {
@@ -723,7 +984,7 @@ export component App inherits Window {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 width: 340px;
-                placeholder: "Pesquisar em " + root.settings-tabs[root.settings-tab];
+                placeholder: @tr("Pesquisar em {}", root.settings-tabs[root.settings-tab]);
                 trailing-icon: @image-url("icons/search.svg");
                 text <=> Search.settings;
             }
@@ -743,7 +1004,7 @@ export component App inherits Window {
                     bar-width: root.tab == 0 ? library.content-width : skins.content-width;
                     library := TopTab {
                         icon: @image-url("icons/layout-grid.svg");
-                        label: "Minha biblioteca";
+                        label: @tr("Minha biblioteca");
                         active: root.tab == 0;
                         clicked => {
                             root.tab = 0;
@@ -752,7 +1013,7 @@ export component App inherits Window {
                     }
                     skins := TopTab {
                         icon: @image-url("icons/gauge.svg");
-                        label: "Skins";
+                        label: @tr("Skins");
                         active: root.tab == 1;
                         clicked => { root.tab = 1; }
                     }
@@ -761,7 +1022,7 @@ export component App inherits Window {
                     alignment: center;
                     ChevronButton {
                         icon: @image-url("icons/arrow-left.svg");
-                        tip: "Voltar";
+                        tip: @tr("Voltar");
                         clicked => { root.settings-open = false; }
                     }
                 }
@@ -810,20 +1071,20 @@ export component App inherits Window {
                         spacing: 4px;
                         IconButton {
                             icon: @image-url("icons/plus.svg");
-                            tip: "Adicionar";
+                            tip: @tr("Adicionar");
                             active: root.dialog == 1;
                             clicked => { root.open-add(); }
                         }
                         IconButton {
                             icon: @image-url("icons/monitor.svg");
                             badge: root.monitors.length;
-                            tip: "Escolha um monitor (" + root.monitors.length + " telas)";
+                            tip: @tr("Escolha um monitor ({} telas)", root.monitors.length);
                             active: root.dialog == 2;
                             clicked => { root.dialog = 2; }
                         }
                         IconButton {
                             icon: @image-url("icons/settings.svg");
-                            tip: "Configurações";
+                            tip: @tr("Configurações");
                             clicked => { root.settings-open = true; }
                         }
                         // Mais opções: Tema, Atualizações, Novidades e Sobre o Kage. O pontinho
@@ -832,7 +1093,7 @@ export component App inherits Window {
                             width: more-button.width;
                             more-button := IconButton {
                                 icon: @image-url("icons/ellipsis.svg");
-                                tip: "Mais opções";
+                                tip: @tr("Mais opções");
                                 dot: root.update-state == 3;
                                 clicked => { more-menu.show(); }
                             }
@@ -847,7 +1108,7 @@ export component App inherits Window {
                                     spacing: 2px;
                                     MenuEntry {
                                         icon: @image-url("icons/palette.svg");
-                                        text: "Tema";
+                                        text: @tr("Tema");
                                         clicked => {
                                             more-menu.close();
                                             root.dialog = 7;
@@ -856,8 +1117,8 @@ export component App inherits Window {
                                     MenuSeparator { }
                                     MenuEntry {
                                         icon: @image-url("icons/download.svg");
-                                        text: "Atualizações";
-                                        note: root.update-state == 3 ? "Nova" : "";
+                                        text: @tr("Atualizações");
+                                        note: root.update-state == 3 ? @tr("Nova") : "";
                                         clicked => {
                                             more-menu.close();
                                             root.dialog = 10;
@@ -865,7 +1126,7 @@ export component App inherits Window {
                                     }
                                     MenuEntry {
                                         icon: @image-url("icons/sparkles.svg");
-                                        text: "Novidades";
+                                        text: @tr("Novidades");
                                         clicked => {
                                             more-menu.close();
                                             root.dialog = 11;
@@ -873,7 +1134,7 @@ export component App inherits Window {
                                     }
                                     MenuEntry {
                                         icon: @image-url("icons/info.svg");
-                                        text: "Sobre o Kage";
+                                        text: @tr("Sobre o Kage");
                                         clicked => {
                                             more-menu.close();
                                             root.dialog = 9;
@@ -891,20 +1152,24 @@ export component App inherits Window {
             background: Theme.stroke;
         }
 
-        Rectangle {
+        body := Rectangle {
             vertical-stretch: 1;
 
             // ---------- Minha biblioteca ----------
             if !root.settings-open && root.tab == 0: HorizontalLayout {
                 Rectangle {
-                    width: 248px;
+                    width: root.menu-shown;
+                    clip: true;
                     background: Theme.pane;
                     VerticalLayout {
                         padding: 16px;
                         padding-top: 20px;
+                        padding-left: root.menu-margin;
+                        padding-right: root.menu-margin;
                         spacing: 2px;
                         Text {
-                            text: "MINHA BIBLIOTECA";
+                            opacity: root.menu-open;
+                            text: @tr("MINHA BIBLIOTECA");
                             color: Theme.accent-text;
                             font-size: 12px;
                             font-weight: 600;
@@ -916,53 +1181,50 @@ export component App inherits Window {
                             selected: root.filter;
                             NavItem {
                                 icon: @image-url("icons/layout-grid.svg");
-                                label: "Todos os wallpapers";
+                                label: @tr("Todos os wallpapers");
                                 count: root.count-all;
                                 active: root.filter == 0;
+                                open: root.menu-open;
+                                hovering(on, y) => { root.point-menu(on, y, self.label); }
                                 clicked => { root.set-filter(0); }
                             }
                             NavItem {
                                 icon: @image-url("icons/video.svg");
-                                label: "Vídeos";
+                                label: @tr("Vídeos");
                                 count: root.count-video;
                                 active: root.filter == 1;
+                                open: root.menu-open;
+                                hovering(on, y) => { root.point-menu(on, y, self.label); }
                                 clicked => { root.set-filter(1); }
                             }
                             NavItem {
                                 icon: @image-url("icons/image.svg");
-                                label: "Imagens";
+                                label: @tr("Imagens");
                                 count: root.count-image;
                                 active: root.filter == 2;
+                                open: root.menu-open;
+                                hovering(on, y) => { root.point-menu(on, y, self.label); }
                                 clicked => { root.set-filter(2); }
                             }
                             NavItem {
                                 icon: @image-url("icons/image-play.svg");
-                                label: "GIFs";
+                                label: @tr("GIFs");
                                 count: root.count-gif;
                                 active: root.filter == 3;
+                                open: root.menu-open;
+                                hovering(on, y) => { root.point-menu(on, y, self.label); }
                                 clicked => { root.set-filter(3); }
                             }
                         }
                         Rectangle { vertical-stretch: 1; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            padding-left: 12px;
-                            height: 32px;
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 8px;
-                                    height: 8px;
-                                    border-radius: 4px;
-                                    background: root.engine-running ? #3fb950 : Theme.muted;
-                                }
-                            }
-                            Text {
-                                text: (root.engine-running ? "Motor ativo" : "Motor parado") + (root.engine-detail != "" ? "  ·  " + root.engine-detail : "");
-                                color: Theme.secondary;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                            }
+                        MenuFooter {
+                            skins-on: root.active-skins;
+                            skins-max: root.max-skins;
+                            running: root.engine-running;
+                            memory: root.engine-memory;
+                            cpu: root.engine-cpu;
+                            open: root.menu-open;
+                            hovering(on, y, words) => { root.point-menu(on, y, words); }
                         }
                     }
                 }
@@ -976,13 +1238,13 @@ export component App inherits Window {
                     padding-top: 22px;
                     spacing: 0px;
                     Text {
-                        text: "Minha biblioteca";
+                        text: @tr("Minha biblioteca");
                         color: Theme.text;
                         font-size: 26px;
                         font-weight: 600;
                     }
                     Text {
-                        text: "Os vídeos, imagens e GIFs que você adicionou ao Kage.";
+                        text: @tr("Os vídeos, imagens e GIFs que você adicionou ao Kage.");
                         color: Theme.secondary;
                         font-size: 13px;
                     }
@@ -999,14 +1261,14 @@ export component App inherits Window {
                             }
                         }
                         Text {
-                            text: "Meus wallpapers";
+                            text: @tr("Meus wallpapers");
                             color: Theme.text;
                             font-size: 19px;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
                         Text {
-                            text: root.count-all + " wallpaper(s) · " + root.target-label;
+                            text: (root.count-all == 1 ? @tr("1 wallpaper") : @tr("{} wallpapers", root.count-all)) + " · " + root.target-label;
                             color: Theme.secondary;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
@@ -1017,7 +1279,7 @@ export component App inherits Window {
                             padding-right: 10px;
                             TextButton {
                                 icon: @image-url("icons/gallery-horizontal-end.svg");
-                                text: root.carousel-on ? "Carrossel ligado" : "Carrossel";
+                                text: root.carousel-on ? @tr("Carrossel ligado") : @tr("Carrossel");
                                 lit: root.carousel-on;
                                 clicked => { root.dialog = 13; }
                             }
@@ -1027,7 +1289,7 @@ export component App inherits Window {
                             alignment: center;
                             TextButton {
                                 icon: @image-url("icons/layout-grid.svg");
-                                text: "Ver tudo";
+                                text: @tr("Ver tudo");
                                 lit: root.filter != 0 || root.search-text != "";
                                 clicked => {
                                     root.show-all();
@@ -1047,21 +1309,47 @@ export component App inherits Window {
                     // que entra por baixo. Mil wallpapers pesam o mesmo que uma tela cheia.
                     library-grid := Flickable {
                         vertical-stretch: 1;
+                        // Quantos cards de pelo menos 270 cabem, e a largura que ocupa a fileira inteira.
                         property <int> columns: Math.max(1, Math.floor((self.width + 16px) / 286px));
-                        property <int> first: Math.max(0, Math.floor(-self.content-y / 208px)) * self.columns;
-                        property <int> slots: (Math.ceil(self.height / 208px) + 1) * self.columns;
+                        property <length> card: Math.floor((self.width + 16px) / self.columns / 1px) * 1px - 16px;
+                        property <length> picture: Math.round(self.card * 152 / 270 / 1px) * 1px;
+                        property <length> tier: self.picture + 56px;
+                        // Altura por card: mudou de tamanho, a rolagem fica no mesmo trecho da lista.
+                        property <length> density: self.tier / self.columns;
+                        property <length> density-before: self.density;
+                        // Rolada até o fim: mudando o tamanho da janela, continua no fim.
+                        property <bool> at-end;
+                        changed content-y => { self.at-end = self.bottom < 0px && self.content-y <= self.bottom + 1px; }
+                        // `first` só muda quando entra outra fileira: a cada passo da rolagem, os cards ficam quietos.
+                        property <int> passing: Math.max(0, Math.floor(-self.content-y / self.tier)) * self.columns;
+                        property <int> first;
+                        property <int> slots: (Math.ceil(self.height / self.tier) + 1) * self.columns;
                         property <length> bottom: Math.min(0px, self.height - self.content-height);
                         property <string> shown: root.filter + "/" + root.search-text;
                         content-width: self.width;
-                        content-height: Math.ceil(root.wallpapers.length / self.columns) * 208px;
+                        content-height: Math.ceil(root.wallpapers.length / self.columns) * self.tier;
+                        init => {
+                            self.density-before = self.density;
+                            self.first = self.passing;
+                            root.cards-sized(self.card);
+                            root.library-at(self.first, self.slots);
+                        }
+                        changed card => { root.cards-sized(self.card); }
+                        changed density => {
+                            self.content-y = self.at-end ? self.bottom : Math.min(0px, Math.max(self.bottom, Math.round(self.content-y * (self.density / self.density-before) / 1px) * 1px));
+                            self.density-before = self.density;
+                        }
+                        changed passing => { self.first = self.passing; root.library-at(self.first, self.slots); }
                         // Outro filtro ou outra busca começa do alto; com menos cards, não sobra vazio.
-                        changed shown => { self.content-y = 0; }
-                        changed bottom => { self.content-y = Math.max(self.content-y, self.bottom); }
+                        changed shown => { self.at-end = false; self.content-y = 0; root.library-at(self.first, self.slots); }
+                        changed bottom => { self.content-y = self.at-end ? self.bottom : Math.max(self.content-y, self.bottom); }
                         for slot in self.slots: WallpaperCard {
                             property <int> index: slot + Math.ceil(Math.max(0, parent.first - slot) / parent.slots) * parent.slots;
                             visible: self.index < root.wallpapers.length;
-                            x: Math.mod(self.index, parent.columns) * 286px;
-                            y: Math.floor(self.index / parent.columns) * 208px;
+                            width: parent.card;
+                            picture: parent.picture;
+                            x: Math.mod(self.index, parent.columns) * (parent.card + 16px);
+                            y: Math.floor(self.index / parent.columns) * parent.tier;
                             item: root.wallpapers[self.index];
                             apply => { root.pick-wallpaper(self.item.id); }
                             about => { root.about-wallpaper(self.item.id); }
@@ -1081,9 +1369,9 @@ export component App inherits Window {
                             width: library-grid.width;
                             height: library-grid.height + 20px;
                             icon: self.searching ? @image-url("icons/search.svg") : root.count-all == 0 ? @image-url("icons/wallpaper.svg") : root.filter == 1 ? @image-url("icons/video.svg") : root.filter == 2 ? @image-url("icons/image.svg") : @image-url("icons/image-play.svg");
-                            title: self.searching ? (root.filter == 1 ? "Nenhum vídeo" : root.filter == 2 ? "Nenhuma imagem" : root.filter == 3 ? "Nenhum GIF" : "Nenhum wallpaper") + " com \"" + root.search-text + "\"" : root.count-all == 0 ? "Sua biblioteca está vazia" : root.filter == 1 ? "Nenhum vídeo ainda" : root.filter == 2 ? "Nenhuma imagem ainda" : "Nenhum GIF ainda";
-                            description: self.searching ? "Confira a palavra ou tente outra." : root.count-all == 0 ? "Adicione vídeos, imagens ou GIFs para usar como wallpaper." : root.filter == 1 ? "Os vídeos que você adicionar aparecem aqui." : root.filter == 2 ? "As imagens que você adicionar aparecem aqui." : "Os GIFs que você adicionar aparecem aqui.";
-                            action: self.searching ? "Limpar a busca" : "Adicionar";
+                            title: self.searching ? (root.filter == 1 ? @tr("Nenhum vídeo com \"{}\"", root.search-text) : root.filter == 2 ? @tr("Nenhuma imagem com \"{}\"", root.search-text) : root.filter == 3 ? @tr("Nenhum GIF com \"{}\"", root.search-text) : @tr("Nenhum wallpaper com \"{}\"", root.search-text)) : root.count-all == 0 ? @tr("Sua biblioteca está vazia") : root.filter == 1 ? @tr("Nenhum vídeo ainda") : root.filter == 2 ? @tr("Nenhuma imagem ainda") : @tr("Nenhum GIF ainda");
+                            description: self.searching ? @tr("Confira a palavra ou tente outra.") : root.count-all == 0 ? @tr("Adicione vídeos, imagens ou GIFs para usar como wallpaper.") : root.filter == 1 ? @tr("Os vídeos que você adicionar aparecem aqui.") : root.filter == 2 ? @tr("As imagens que você adicionar aparecem aqui.") : @tr("Os GIFs que você adicionar aparecem aqui.");
+                            action: self.searching ? @tr("Limpar a busca") : @tr("Adicionar");
                             action-icon: self.searching ? @image-url("icons/x.svg") : @image-url("icons/plus.svg");
                             primary: !self.searching;
                             clicked => {
@@ -1101,14 +1389,18 @@ export component App inherits Window {
             // ---------- Skins ----------
             if !root.settings-open && root.tab == 1: HorizontalLayout {
                 Rectangle {
-                    width: 248px;
+                    width: root.menu-shown;
+                    clip: true;
                     background: Theme.pane;
                     VerticalLayout {
                         padding: 16px;
                         padding-top: 20px;
+                        padding-left: root.menu-margin;
+                        padding-right: root.menu-margin;
                         spacing: 2px;
                         Text {
-                            text: "SKINS";
+                            opacity: root.menu-open;
+                            text: @tr("SKINS");
                             color: Theme.accent-text;
                             font-size: 12px;
                             font-weight: 600;
@@ -1116,27 +1408,39 @@ export component App inherits Window {
                             height: 30px;
                             vertical-alignment: center;
                         }
-                        NavList {
-                            selected: root.skin-filter;
-                            marked: !root.skin-detail-open;
-                            for f[i] in root.skin-filters: NavItem {
-                                icon: i == 0 ? @image-url("icons/layout-grid.svg") : i == 1 ? @image-url("icons/power.svg") : i == 2 ? @image-url("icons/star.svg") : @image-url("icons/folder.svg");
-                                label: f.label;
-                                count: f.count;
-                                active: root.skin-filter == i && !root.skin-detail-open;
-                                clicked => {
-                                    root.skin-detail-open = false;
-                                    root.set-skin-filter(i);
+                        // Com muitos pacotes o menu rola, e o pé continua à vista.
+                        Flickable {
+                            vertical-stretch: 1;
+                            content-width: self.width;
+                            content-height: topics.preferred-height;
+                            topics := NavList {
+                                width: parent.width;
+                                height: self.preferred-height;
+                                selected: root.skin-filter;
+                                marked: !root.skin-detail-open;
+                                for f[i] in root.skin-filters: NavItem {
+                                    icon: f.icon == 0 ? @image-url("icons/layout-grid.svg") : f.icon == 1 ? @image-url("icons/power.svg") : f.icon == 2 ? @image-url("icons/star.svg") : f.icon == 3 ? @image-url("icons/timer.svg") : f.icon == 4 ? @image-url("icons/cpu.svg") : f.icon == 5 ? @image-url("icons/volume-2.svg") : f.icon == 6 ? @image-url("icons/sun.svg") : @image-url("icons/folder.svg");
+                                    label: f.label;
+                                    count: f.count;
+                                    active: root.skin-filter == i && !root.skin-detail-open;
+                                    open: root.menu-open;
+                                    hovering(on, y) => { root.point-menu(on, y, self.label); }
+                                    clicked => {
+                                        root.skin-detail-open = false;
+                                        root.set-skin-filter(i);
+                                    }
                                 }
                             }
                         }
-                        Rectangle { vertical-stretch: 1; }
-                        Text {
-                            text: root.active-skins + " de " + root.max-skins + " skins ligadas";
-                            color: Theme.secondary;
-                            font-size: 12px;
-                            height: 32px;
-                            vertical-alignment: center;
+                        Rectangle { height: 8px; }
+                        MenuFooter {
+                            skins-on: root.active-skins;
+                            skins-max: root.max-skins;
+                            running: root.engine-running;
+                            memory: root.engine-memory;
+                            cpu: root.engine-cpu;
+                            open: root.menu-open;
+                            hovering(on, y, words) => { root.point-menu(on, y, words); }
                         }
                     }
                 }
@@ -1152,13 +1456,13 @@ export component App inherits Window {
                     padding-top: 22px;
                     spacing: 0px;
                     Text {
-                        text: "Skins";
+                        text: @tr("Skins");
                         color: Theme.text;
                         font-size: 26px;
                         font-weight: 600;
                     }
                     Text {
-                        text: "Cada skin numa janela própria. Clique numa skin para escolher as telas.";
+                        text: @tr("Cada skin numa janela própria. Clique numa skin para escolher as telas.");
                         color: Theme.secondary;
                         font-size: 13px;
                     }
@@ -1175,14 +1479,14 @@ export component App inherits Window {
                             }
                         }
                         Text {
-                            text: "Minhas skins";
+                            text: @tr("Minhas skins");
                             color: Theme.text;
                             font-size: 19px;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
                         Text {
-                            text: root.skin-cards.length + " skin(s) · até " + root.max-skins + " ligadas ao mesmo tempo";
+                            text: (root.skin-cards.length == 1 ? @tr("1 skin · até {} ligadas ao mesmo tempo", root.max-skins) : @tr("{} skins · até {} ligadas ao mesmo tempo", root.skin-cards.length, root.max-skins));
                             color: Theme.secondary;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
@@ -1193,7 +1497,7 @@ export component App inherits Window {
                             alignment: center;
                             TextButton {
                                 icon: @image-url("icons/eye.svg");
-                                text: "Mostrar " + root.hidden-skins + " fora da lista";
+                                text: @tr("Mostrar {} fora da lista", root.hidden-skins);
                                 clicked => { root.show-hidden-skins(); }
                             }
                         }
@@ -1209,7 +1513,7 @@ export component App inherits Window {
                             alignment: center;
                             TextButton {
                                 icon: @image-url("icons/layout-grid.svg");
-                                text: "Ver tudo";
+                                text: @tr("Ver tudo");
                                 lit: root.skin-filter != 0 || root.skin-search-text != "";
                                 clicked => {
                                     root.show-all-skins();
@@ -1226,23 +1530,55 @@ export component App inherits Window {
                     Rectangle { height: 20px; }
                     skins-grid := Flickable {
                         vertical-stretch: 1;
+                        // Como na biblioteca: só existem os cards das fileiras à vista.
+                        // Quantos cards de pelo menos 270 cabem, e a largura que ocupa a fileira inteira.
                         property <int> columns: Math.max(1, Math.floor((self.width + 16px) / 286px));
-                        content-width: self.width;
+                        property <length> card: Math.floor((self.width + 16px) / self.columns / 1px) * 1px - 16px;
+                        property <length> picture: Math.round(self.card * 152 / 270 / 1px) * 1px;
+                        property <length> tier: self.picture + 56px;
+                        // Altura por card: mudou de tamanho, a rolagem fica no mesmo trecho da lista.
+                        property <length> density: self.tier / self.columns;
+                        property <length> density-before: self.density;
+                        // Rolada até o fim: mudando o tamanho da janela, continua no fim.
+                        property <bool> at-end;
+                        changed content-y => { self.at-end = self.bottom < 0px && self.content-y <= self.bottom + 1px; }
+                        property <int> passing: Math.max(0, Math.floor(-self.content-y / self.tier)) * self.columns;
+                        property <int> first;
+                        property <int> slots: (Math.ceil(self.height / self.tier) + 1) * self.columns;
+                        property <length> bottom: Math.min(0px, self.height - self.content-height);
                         property <string> shown: root.skin-filter + "/" + root.skin-search-text;
-                        changed shown => { self.content-y = 0; }
-                        content-height: Math.ceil(root.skin-cards.length / self.columns) * 208px;
-                        for item[i] in root.skin-cards: SkinCardView {
-                            x: Math.mod(i, parent.columns) * 286px;
-                            y: Math.floor(i / parent.columns) * 208px;
-                            item: item;
-                            open => { root.open-skin(item.key); }
-                            view => { root.preview-skin(item.key); }
-                            settings => { root.open-skin-settings(item.key); }
-                            edit => { root.skin-action(item.key, "edit"); }
-                            folder => { root.skin-action(item.key, "folder"); }
-                            favorite => { root.skin-action(item.key, "favorite"); }
-                            off => { root.skin-action(item.key, "off"); }
-                            hide => { root.skin-action(item.key, "hide"); }
+                        content-width: self.width;
+                        content-height: Math.ceil(root.skin-cards.length / self.columns) * self.tier;
+                        init => {
+                            self.density-before = self.density;
+                            self.first = self.passing;
+                            root.cards-sized(self.card);
+                            root.skins-at(self.first, self.slots);
+                        }
+                        changed card => { root.cards-sized(self.card); }
+                        changed density => {
+                            self.content-y = self.at-end ? self.bottom : Math.min(0px, Math.max(self.bottom, Math.round(self.content-y * (self.density / self.density-before) / 1px) * 1px));
+                            self.density-before = self.density;
+                        }
+                        changed passing => { self.first = self.passing; root.skins-at(self.first, self.slots); }
+                        changed shown => { self.at-end = false; self.content-y = 0; root.skins-at(self.first, self.slots); }
+                        changed bottom => { self.content-y = self.at-end ? self.bottom : Math.max(self.content-y, self.bottom); }
+                        for slot in self.slots: SkinCardView {
+                            property <int> index: slot + Math.ceil(Math.max(0, parent.first - slot) / parent.slots) * parent.slots;
+                            visible: self.index < root.skin-cards.length;
+                            width: parent.card;
+                            picture: parent.picture;
+                            x: Math.mod(self.index, parent.columns) * (parent.card + 16px);
+                            y: Math.floor(self.index / parent.columns) * parent.tier;
+                            item: root.skin-cards[self.index];
+                            open => { root.open-skin(self.item.key); }
+                            view => { root.preview-skin(self.item.key); }
+                            settings => { root.open-skin-settings(self.item.key); }
+                            edit => { root.skin-action(self.item.key, "edit"); }
+                            folder => { root.skin-action(self.item.key, "folder"); }
+                            favorite => { root.skin-action(self.item.key, "favorite"); }
+                            off => { root.skin-action(self.item.key, "off"); }
+                            hide => { root.skin-action(self.item.key, "hide"); }
                         }
                         // Fora de "Ligadas" e "Favoritas", só falta skin quando ela foi tirada da lista.
                         if root.skin-cards.length == 0: EmptyState {
@@ -1253,9 +1589,9 @@ export component App inherits Window {
                             width: skins-grid.width;
                             height: skins-grid.height + 20px;
                             icon: self.searching ? @image-url("icons/search.svg") : root.skin-filter == 1 ? @image-url("icons/power.svg") : root.skin-filter == 2 ? @image-url("icons/star.svg") : @image-url("icons/gauge.svg");
-                            title: self.searching ? "Nenhuma skin com \"" + root.skin-search-text + "\"" : root.skin-filter == 1 ? "Nenhuma skin ligada" : root.skin-filter == 2 ? "Nenhuma favorita ainda" : "Nenhuma skin na lista";
-                            description: self.searching ? "Confira a palavra ou tente outra." : root.skin-filter == 1 ? "Clique numa skin para escolher em quais telas ela aparece." : root.skin-filter == 2 ? "Use Favoritar no menu de uma skin para ela aparecer aqui." : root.hidden-skins > 0 ? "As skins daqui foram tiradas da lista." : "";
-                            action: self.searching ? "Limpar a busca" : self.marks ? "Ver todas as skins" : root.hidden-skins > 0 ? "Mostrar as skins" : "";
+                            title: self.searching ? @tr("Nenhuma skin com \"{}\"", root.skin-search-text) : root.skin-filter == 1 ? @tr("Nenhuma skin ligada") : root.skin-filter == 2 ? @tr("Nenhuma favorita ainda") : @tr("Nenhuma skin na lista");
+                            description: self.searching ? @tr("Confira a palavra ou tente outra.") : root.skin-filter == 1 ? @tr("Clique numa skin para escolher em quais telas ela aparece.") : root.skin-filter == 2 ? @tr("Use Favoritar no menu de uma skin para ela aparecer aqui.") : root.hidden-skins > 0 ? @tr("As skins daqui foram tiradas da lista.") : "";
+                            action: self.searching ? @tr("Limpar a busca") : self.marks ? @tr("Ver todas as skins") : root.hidden-skins > 0 ? @tr("Mostrar as skins") : "";
                             action-icon: self.searching ? @image-url("icons/x.svg") : self.marks ? @image-url("icons/layout-grid.svg") : @image-url("icons/eye.svg");
                             clicked => {
                                 if self.searching {
@@ -1289,7 +1625,7 @@ export component App inherits Window {
                                 alignment: center;
                                 ChevronButton {
                                     icon: @image-url("icons/arrow-left.svg");
-                                    tip: "Voltar para as skins";
+                                    tip: @tr("Voltar para as skins");
                                     clicked => { root.skin-detail-open = false; }
                                 }
                             }
@@ -1311,7 +1647,7 @@ export component App inherits Window {
                                 alignment: center;
                                 SecondaryButton {
                                     icon: @image-url("icons/monitor.svg");
-                                    text: "Escolher telas";
+                                    text: @tr("Escolher telas");
                                     clicked => { root.dialog = 8; }
                                 }
                             }
@@ -1332,14 +1668,14 @@ export component App inherits Window {
                             }
                         }
                         if root.skin-instances.length == 0: VerticalLayout {
-                            SectionHeader { text: "Telas"; }
+                            SectionHeader { text: @tr("Telas"); }
                             SettingsCard {
                                 icon: @image-url("icons/power.svg");
-                                title: "Desligada em todas as telas";
-                                description: "Escolha as telas onde ela vai aparecer; cada tela tem as próprias opções.";
+                                title: @tr("Desligada em todas as telas");
+                                description: @tr("Escolha as telas onde ela vai aparecer; cada tela tem as próprias opções.");
                                 PrimaryButton {
                                     icon: @image-url("icons/monitor.svg");
-                                    text: "Escolher telas";
+                                    text: @tr("Escolher telas");
                                     clicked => { root.dialog = 8; }
                                 }
                             }
@@ -1349,7 +1685,7 @@ export component App inherits Window {
                                 height: 52px;
                                 spacing: 14px;
                                 Text {
-                                    text: "Opções da tela";
+                                    text: @tr("Opções da tela");
                                     color: Theme.text;
                                     font-size: 14px;
                                     font-weight: 600;
@@ -1367,29 +1703,80 @@ export component App inherits Window {
                                 }
                                 Rectangle { horizontal-stretch: 1; }
                             }
+                            // O que a própria skin deixa escolher: a cidade, a data, o nome.
+                            for option in root.s-options: SettingsCard {
+                                icon: @image-url("icons/sliders-horizontal.svg");
+                                title: option.label;
+                                description: option.help;
+                                if option.kind == 0: HorizontalLayout {
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        written := TextBox {
+                                            width: 240px;
+                                            text: option.value;
+                                            accepted(text) => { root.set-skin-choice(option.name, text, 0); }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        PrimaryButton {
+                                            icon: @image-url("icons/check.svg");
+                                            text: @tr("Aplicar");
+                                            clicked => { root.set-skin-choice(option.name, written.text, 0); }
+                                        }
+                                    }
+                                }
+                                if option.kind == 1: DropDown {
+                                    model: option.labels;
+                                    current-index: option.picked;
+                                    selected(i) => { root.set-skin-choice(option.name, "", i); }
+                                }
+                                if option.kind == 2: ToggleSwitch {
+                                    checked: option.picked == 1;
+                                    toggled(v) => { root.set-skin-choice(option.name, "", v ? 1 : 0); }
+                                }
+                            }
+                            SettingsCard {
+                                icon: @image-url("icons/scaling.svg");
+                                title: @tr("Tamanho");
+                                description: @tr("{}% do tamanho original.", Math.round(size-slider.shown / 5) * 5);
+                                SecondaryButton {
+                                    icon: @image-url("icons/rotate-ccw.svg");
+                                    text: "100%";
+                                    clicked => { root.set-skin-scale(100); }
+                                }
+                                size-slider := RangeSlider {
+                                    width: 220px;
+                                    minimum: 50;
+                                    maximum: 250;
+                                    value: root.s-scale;
+                                    released(v) => { root.set-skin-scale(v); }
+                                }
+                            }
                             SettingsCard {
                                 icon: @image-url("icons/move.svg");
-                                title: "Posição";
-                                description: "Centralizada fica no meio da tela, na altura escolhida. Livre fica onde você arrastar.";
+                                title: @tr("Posição");
+                                description: @tr("Centralizada fica no meio da tela, na altura escolhida. Livre fica onde você arrastar.");
                                 DropDown {
-                                    model: ["Centralizada", "Livre"];
+                                    model: [@tr("Centralizada"), @tr("Livre")];
                                     current-index <=> root.s-anchor;
                                     selected(i) => { root.set-skin-option("anchor", i); }
                                 }
                             }
                             if root.s-anchor == 0: SettingsCard {
                                 icon: @image-url("icons/arrow-up-to-line.svg");
-                                title: "Altura na tela";
-                                description: "Centro da skin a " + Math.round(height-slider.shown) + "% da altura do monitor (50% = centro).";
+                                title: @tr("Altura na tela");
+                                description: @tr("Centro da skin a {}% da altura do monitor (50% = centro).", Math.round(height-slider.shown));
                                 indent: true;
                                 SecondaryButton {
                                     icon: @image-url("icons/crosshair.svg");
-                                    text: "Centro";
+                                    text: @tr("Centro");
                                     clicked => { root.set-skin-height(50); }
                                 }
                                 SecondaryButton {
                                     icon: @image-url("icons/arrow-up-to-line.svg");
-                                    text: "Um pouco acima";
+                                    text: @tr("Um pouco acima");
                                     clicked => { root.set-skin-height(30); }
                                 }
                                 height-slider := RangeSlider {
@@ -1402,8 +1789,8 @@ export component App inherits Window {
                             }
                             if root.s-anchor == 1: SettingsCard {
                                 icon: @image-url("icons/crosshair.svg");
-                                title: "Posição livre";
-                                description: "Pixels da tela virtual; 0, 0 é o canto de cima à esquerda do monitor principal.";
+                                title: @tr("Posição livre");
+                                description: @tr("Pixels da tela virtual; 0, 0 é o canto de cima à esquerda do monitor principal.");
                                 indent: true;
                                 Text {
                                     text: "X";
@@ -1429,25 +1816,25 @@ export component App inherits Window {
                                 }
                                 PrimaryButton {
                                     icon: @image-url("icons/check.svg");
-                                    text: "Aplicar";
+                                    text: @tr("Aplicar");
                                     clicked => { root.set-skin-xy(x-edit.text, y-edit.text); }
                                 }
                             }
                             SettingsCard {
                                 icon: @image-url("icons/files.svg");
-                                title: "Variante";
-                                description: "Os arquivos .ini da pasta da skin.";
+                                title: @tr("Variante");
+                                description: @tr("Os arquivos .ini da pasta da skin.");
                                 DropDown {
                                     model: root.s-variants;
                                     current-index <=> root.s-variant;
                                     selected(i) => { root.set-skin-option("variant", i); }
                                 }
                             }
-                            SectionHeader { text: "Aparência"; }
+                            SectionHeader { text: @tr("Aparência"); }
                             SettingsCard {
                                 icon: @image-url("icons/droplets.svg");
-                                title: "Transparência";
-                                description: "~100% deixa a skin quase invisível, mas ela continua recebendo o mouse.";
+                                title: @tr("Transparência");
+                                description: @tr("~100% deixa a skin quase invisível, mas ela continua recebendo o mouse.");
                                 DropDown {
                                     model: ["0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "~100%"];
                                     current-index <=> root.s-alpha;
@@ -1456,29 +1843,29 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/layers.svg");
-                                title: "Camada";
-                                description: "No desktop fica logo acima dos ícones e continua à vista no Win+D.";
+                                title: @tr("Camada");
+                                description: @tr("No desktop fica logo acima dos ícones e continua à vista no Win+D.");
                                 DropDown {
-                                    model: ["Sempre visível", "Acima", "Normal", "Abaixo", "No desktop"];
+                                    model: [@tr("Sempre visível"), @tr("Acima"), @tr("Normal"), @tr("Abaixo"), @tr("No desktop")];
                                     current-index <=> root.s-layer;
                                     selected(i) => { root.set-skin-option("layer", i); }
                                 }
                             }
                             SettingsCard {
                                 icon: @image-url("icons/mouse-pointer-2.svg");
-                                title: "Ao passar o mouse";
-                                description: "Segurando Ctrl, Shift ou Alt a skin não se esconde.";
+                                title: @tr("Ao passar o mouse");
+                                description: @tr("Segurando Ctrl, Shift ou Alt a skin não se esconde.");
                                 DropDown {
-                                    model: ["Não fazer nada", "Esconder", "Aparecer", "Desaparecer"];
+                                    model: [@tr("Não fazer nada"), @tr("Esconder"), @tr("Aparecer"), @tr("Desaparecer")];
                                     current-index <=> root.s-hover;
                                     selected(i) => { root.set-skin-option("hover", i); }
                                 }
                             }
-                            SectionHeader { text: "Mouse"; }
+                            SectionHeader { text: @tr("Mouse"); }
                             SettingsCard {
                                 icon: @image-url("icons/mouse-pointer-click.svg");
-                                title: "Clicar através da skin";
-                                description: "O clique passa para o que está embaixo. Segure Ctrl, Shift ou Alt para alcançar a skin.";
+                                title: @tr("Clicar através da skin");
+                                description: @tr("O clique passa para o que está embaixo. Segure Ctrl, Shift ou Alt para alcançar a skin.");
                                 ToggleSwitch {
                                     checked <=> root.s-click;
                                     toggled(v) => { root.set-skin-option("click", v ? 1 : 0); }
@@ -1486,8 +1873,8 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/grab.svg");
-                                title: "Arrastável";
-                                description: "Com Ctrl, a skin arrasta mesmo desligado.";
+                                title: @tr("Arrastável");
+                                description: @tr("Com Ctrl, a skin arrasta mesmo desligado.");
                                 ToggleSwitch {
                                     checked <=> root.s-drag;
                                     toggled(v) => { root.set-skin-option("drag", v ? 1 : 0); }
@@ -1495,8 +1882,8 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/magnet.svg");
-                                title: "Grudar nas bordas";
-                                description: "A 10 px das bordas da tela e de outras skins. Ctrl ou Shift soltam enquanto arrasta.";
+                                title: @tr("Grudar nas bordas");
+                                description: @tr("A 10 px das bordas da tela e de outras skins. Ctrl ou Shift soltam enquanto arrasta.");
                                 ToggleSwitch {
                                     checked <=> root.s-snap;
                                     toggled(v) => { root.set-skin-option("snap", v ? 1 : 0); }
@@ -1504,8 +1891,8 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/scan.svg");
-                                title: "Manter na tela";
-                                description: "A skin não sai do monitor ao ser arrastada.";
+                                title: @tr("Manter na tela");
+                                description: @tr("A skin não sai do monitor ao ser arrastada.");
                                 ToggleSwitch {
                                     checked <=> root.s-keep;
                                     toggled(v) => { root.set-skin-option("keep", v ? 1 : 0); }
@@ -1513,30 +1900,30 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/save.svg");
-                                title: "Salvar posição";
-                                description: "Guarda onde a skin foi solta.";
+                                title: @tr("Salvar posição");
+                                description: @tr("Guarda onde a skin foi solta.");
                                 ToggleSwitch {
                                     checked <=> root.s-save;
                                     toggled(v) => { root.set-skin-option("save", v ? 1 : 0); }
                                 }
                             }
-                            SectionHeader { text: "Ações"; }
+                            SectionHeader { text: @tr("Ações"); }
                             SettingsCard {
                                 icon: @image-url("icons/pencil.svg");
-                                title: "Editar skin";
-                                description: "Abre o .ini no Bloco de Notas. Clique direito na skin também mostra todas as opções.";
+                                title: @tr("Editar skin");
+                                description: @tr("Abre o .ini no Bloco de Notas. Clique direito na skin também mostra todas as opções.");
                                 SecondaryButton {
-                                    text: "Abrir pasta";
+                                    text: @tr("Abrir pasta");
                                     icon: @image-url("icons/folder.svg");
                                     clicked => { root.skin-action("", "folder"); }
                                 }
                                 SecondaryButton {
-                                    text: "Editar";
+                                    text: @tr("Editar");
                                     icon: @image-url("icons/pencil.svg");
                                     clicked => { root.skin-action("", "edit"); }
                                 }
                                 SecondaryButton {
-                                    text: "Desligar nesta tela";
+                                    text: @tr("Desligar nesta tela");
                                     icon: @image-url("icons/power.svg");
                                     danger: true;
                                     clicked => { root.set-skin-option("off", 0); }
@@ -1544,6 +1931,57 @@ export component App inherits Window {
                             }
                         }
                     }
+                }
+            }
+
+            // ---------- Borda da barra: arrastar muda a largura, dois cliques voltam ao padrão ----------
+            if !root.settings-open && !root.menu-closed: edge := TouchArea {
+                property <length> grabbed;
+                x: root.menu-shown - 3px;
+                width: 8px;
+                mouse-cursor: ew-resize;
+                pointer-event(event) => {
+                    if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                        root.menu-moves = false;
+                        self.grabbed = root.menu-width - self.x - self.mouse-x;
+                    }
+                    if event.kind == PointerEventKind.up { root.menu-changed(); }
+                }
+                moved => {
+                    if self.pressed { root.menu-width = Math.clamp(self.x + self.mouse-x + self.grabbed, 200px, 400px); }
+                }
+                double-clicked => {
+                    root.menu-moves = true;
+                    root.menu-width = root.menu-default;
+                    root.menu-changed();
+                }
+                if edge.has-hover || edge.pressed: Rectangle {
+                    x: 2px;
+                    width: 3px;
+                    background: edge.pressed ? Theme.accent-text : Theme.muted;
+                }
+            }
+            if !root.settings-open: MenuToggle {
+                x: root.menu-shown - 11.5px;
+                y: 23px;
+                closed: root.menu-closed;
+                clicked => { root.toggle-menu(); }
+            }
+            // Fechada, o nome do item aparece ao lado do ícone.
+            if !root.settings-open && root.menu-closed && root.menu-tip != "": Rectangle {
+                x: root.menu-shown + 8px;
+                y: root.menu-tip-y - body.absolute-position.y + 5px;
+                width: tip-words.preferred-width + 20px;
+                height: 30px;
+                border-radius: 4px;
+                background: Theme.flyout;
+                border-width: 1px;
+                border-color: Theme.stroke;
+                tip-words := Text {
+                    accessible-role: none;
+                    text: root.menu-tip;
+                    color: Theme.text;
+                    font-size: 12px;
                 }
             }
 
@@ -1560,9 +1998,9 @@ export component App inherits Window {
                     width: settings-scroll.width;
                     height: settings-scroll.height;
                     icon: @image-url("icons/search.svg");
-                    title: "Nada em " + root.settings-tabs[root.settings-tab] + " com \"" + Search.settings + "\"";
-                    description: "Tente outra palavra ou procure em outra aba.";
-                    action: "Limpar a busca";
+                    title: @tr("Nada em {} com \"{}\"", root.settings-tabs[root.settings-tab], Search.settings);
+                    description: @tr("Tente outra palavra ou procure em outra aba.");
+                    action: @tr("Limpar a busca");
                     action-icon: @image-url("icons/x.svg");
                     clicked => { Search.settings = ""; }
                 }
@@ -1577,12 +2015,12 @@ export component App inherits Window {
                     // Geral
                     if root.settings-tab == 0: VerticalLayout {
                         SettingsSection {
-                            title: "Aparência & comportamento";
+                            title: @tr("Aparência & comportamento");
                             SettingsCard {
                                 icon: @image-url("icons/play.svg");
-                                title: "Iniciar com o Windows";
-                                keywords: "inicialização ligar junto abrir sozinho";
-                                description: "O Kage precisa ser executado em segundo plano para reproduzir o wallpaper.";
+                                title: @tr("Iniciar com o Windows");
+                                keywords: @tr("inicialização ligar junto abrir sozinho");
+                                description: @tr("O Kage precisa ser executado em segundo plano para reproduzir o wallpaper.");
                                 ToggleSwitch {
                                     checked <=> root.start-with-windows;
                                     toggled(v) => { root.set-start-with-windows(v); }
@@ -1590,9 +2028,9 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/panel-bottom.svg");
-                                title: "Ícone da bandeja do sistema";
-                                keywords: "notificação mostrar esconder";
-                                description: "Visibilidade do ícone na bandeja do sistema; o Kage continua rodando com o ícone oculto.";
+                                title: @tr("Ícone da bandeja do sistema");
+                                keywords: @tr("notificação mostrar esconder");
+                                description: @tr("Visibilidade do ícone na bandeja do sistema; o Kage continua rodando com o ícone oculto.");
                                 ToggleSwitch {
                                     checked <=> root.tray-icon;
                                     toggled(v) => { root.set-tray-icon(v); }
@@ -1600,17 +2038,21 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/languages.svg");
-                                title: "Idioma";
-                                keywords: "língua português";
-                                description: "Idioma da interface do Kage.";
-                                DropDown {
-                                    model: ["Português (Brasil)"];
-                                    current-index: 0;
+                                title: @tr("Idioma");
+                                keywords: "idioma língua language idioma português english inglês español espanhol";
+                                description: @tr("Vale para a janela, a bandeja e as skins do Kage.");
+                                Segmented {
+                                    width: 360px;
+                                    colored: true;
+                                    icons: [@image-url("icons/flag-br.svg"), @image-url("icons/flag-us.svg"), @image-url("icons/flag-es.svg")];
+                                    options: ["Português", "English", "Español"];
+                                    selected <=> root.language;
+                                    changed(i) => { root.set-language(i); }
                                 }
                             }
                         }
                         SettingsSection {
-                            title: "Janela do Kage";
+                            title: @tr("Janela do Kage");
                             WindowCard {
                                 opening: root.window-opening;
                                 spot: root.window-spot;
@@ -1627,12 +2069,12 @@ export component App inherits Window {
                             }
                         }
                         SettingsSection {
-                            title: "Áudio";
+                            title: @tr("Áudio");
                             SettingsCard {
                                 icon: @image-url("icons/volume-2.svg");
-                                title: "Volume";
-                                keywords: "áudio som mudo";
-                                description: "Nível de volume de todos os wallpapers. Hoje eles tocam sem som.";
+                                title: @tr("Volume");
+                                keywords: @tr("áudio som mudo");
+                                description: @tr("Nível de volume de todos os wallpapers. Hoje eles tocam sem som.");
                                 soon: true;
                                 RangeSlider {
                                     enabled: false;
@@ -1641,26 +2083,26 @@ export component App inherits Window {
                             }
                         }
                         SettingsSection {
-                            title: "Arquivo";
+                            title: @tr("Arquivo");
                             SettingsCard {
                                 icon: @image-url("icons/folder.svg");
-                                title: "Local dos wallpapers";
-                                keywords: "arquivo pasta diretório";
-                                description: "Pasta onde o Kage guarda a configuração e as miniaturas.";
+                                title: @tr("Local dos wallpapers");
+                                keywords: @tr("arquivo pasta diretório");
+                                description: @tr("Pasta onde o Kage guarda a configuração e as miniaturas.");
                                 ChevronButton {
                                     icon: root.folder-expanded ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg");
-                                    tip: "Mostrar a pasta";
+                                    tip: @tr("Mostrar a pasta");
                                     clicked => { root.folder-expanded = !root.folder-expanded; }
                                 }
                             }
                             if root.folder-expanded || Search.settings != "": SettingsCard {
                                 title: root.data-path;
                                 // Aberto, acompanha o cartão de cima na busca.
-                                keywords: root.folder-expanded ? "local dos wallpapers arquivo pasta diretório" : "";
+                                keywords: root.folder-expanded ? @tr("local dos wallpapers arquivo pasta diretório") : "";
                                 indent: true;
                                 SecondaryButton {
                                     icon: @image-url("icons/folder-open.svg");
-                                    text: "Abrir pasta";
+                                    text: @tr("Abrir pasta");
                                     clicked => { root.open-data-folder(); }
                                 }
                             }
@@ -1670,12 +2112,12 @@ export component App inherits Window {
                     // Desempenho
                     if root.settings-tab == 1: VerticalLayout {
                         SettingsSection {
-                            title: "Reprodução do plano de fundo";
+                            title: @tr("Reprodução do plano de fundo");
                             SettingsCard {
                                 icon: @image-url("icons/maximize.svg");
-                                title: "Quando outro aplicativo estiver em tela cheia";
-                                keywords: "jogo pausar continuar reprodução";
-                                description: "Definir o que fazer quando algum jogo/aplicativo está em tela cheia.";
+                                title: @tr("Quando outro aplicativo estiver em tela cheia");
+                                keywords: @tr("jogo pausar continuar reprodução");
+                                description: @tr("Definir o que fazer quando algum jogo/aplicativo está em tela cheia.");
                                 PausePlay {
                                     selected <=> root.fullscreen-rule;
                                     changed(v) => { root.set-rule("fullscreen", v); }
@@ -1683,9 +2125,9 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/app-window.svg");
-                                title: "Outro aplicativo em foco";
-                                keywords: "janela pausar continuar reprodução";
-                                description: "Definir o que fazer quando algum aplicativo está em foco.";
+                                title: @tr("Outro aplicativo em foco");
+                                keywords: @tr("janela pausar continuar reprodução");
+                                description: @tr("Definir o que fazer quando algum aplicativo está em foco.");
                                 PausePlay {
                                     selected <=> root.focus-rule;
                                     changed(v) => { root.set-rule("focus", v); }
@@ -1693,12 +2135,12 @@ export component App inherits Window {
                             }
                         }
                         SettingsSection {
-                            title: "Notebooks";
+                            title: @tr("Notebooks");
                             SettingsCard {
                                 icon: @image-url("icons/battery-medium.svg");
-                                title: "Quando estiver na energia da bateria";
-                                keywords: "notebook tomada pausar continuar";
-                                description: "(Somente para sistemas com bateria) Mudar reprodução quando o cabo de energia está desconectado.";
+                                title: @tr("Quando estiver na energia da bateria");
+                                keywords: @tr("notebook tomada pausar continuar");
+                                description: @tr("(Somente para sistemas com bateria) Mudar reprodução quando o cabo de energia está desconectado.");
                                 PausePlay {
                                     selected <=> root.battery-rule;
                                     changed(v) => { root.set-rule("battery", v); }
@@ -1706,9 +2148,9 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/leaf.svg");
-                                title: "Quando estiver na Economia de Bateria";
-                                keywords: "notebook energia pausar continuar";
-                                description: "Mudar reprodução quando o modo de economia de bateria do Windows estiver ativo.";
+                                title: @tr("Quando estiver na Economia de Bateria");
+                                keywords: @tr("notebook energia pausar continuar");
+                                description: @tr("Mudar reprodução quando o modo de economia de bateria do Windows estiver ativo.");
                                 PausePlay {
                                     selected <=> root.saver-rule;
                                     changed(v) => { root.set-rule("saver", v); }
@@ -1716,12 +2158,12 @@ export component App inherits Window {
                             }
                         }
                         SettingsSection {
-                            title: "Sistema";
+                            title: @tr("Sistema");
                             SettingsCard {
                                 icon: @image-url("icons/screen-share.svg");
-                                title: "Quando estiver na Área de Trabalho Remota";
-                                keywords: "acesso remoto rdp pausar continuar";
-                                description: "Mudar reprodução quando estiver em uma sessão da Área de Trabalho Remota.";
+                                title: @tr("Quando estiver na Área de Trabalho Remota");
+                                keywords: @tr("acesso remoto rdp pausar continuar");
+                                description: @tr("Mudar reprodução quando estiver em uma sessão da Área de Trabalho Remota.");
                                 PausePlay {
                                     selected <=> root.remote-rule;
                                     changed(v) => { root.set-rule("remote", v); }
@@ -1729,7 +2171,7 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/lock.svg");
-                                title: "Reiniciar plano de fundo ao retornar da tela de bloqueio";
+                                title: @tr("Reiniciar plano de fundo ao retornar da tela de bloqueio");
                                 soon: true;
                                 ToggleSwitch {
                                     checked: false;
@@ -1738,48 +2180,48 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/monitor.svg");
-                                title: "Regra de exibição em pausa";
-                                keywords: "monitor";
-                                description: "Por tela: pausar o wallpaper somente na tela em que o aplicativo está em foco/tela cheia. Todas: pausar em todas as telas.";
+                                title: @tr("Regra de exibição em pausa");
+                                keywords: @tr("monitor");
+                                description: @tr("Por tela: pausar o wallpaper somente na tela em que o aplicativo está em foco/tela cheia. Todas: pausar em todas as telas.");
                                 DropDown {
-                                    model: ["Por tela", "Todas"];
+                                    model: [@tr("Por tela"), @tr("Todas")];
                                     current-index <=> root.scope;
                                     selected(i) => { root.set-rule("scope", i); }
                                 }
                             }
                             SettingsCard {
                                 icon: @image-url("icons/memory-stick.svg");
-                                title: "Liberar memória quando pausado";
-                                keywords: "ram vídeo tempo segundos minutos";
-                                description: "O Kage pausa por eventos do Windows e, pausado, solta o decodificador e a memória de vídeo.";
+                                title: @tr("Liberar memória quando pausado");
+                                keywords: @tr("ram vídeo tempo segundos minutos");
+                                description: @tr("O Kage pausa por eventos do Windows e, pausado, solta o decodificador e a memória de vídeo.");
                                 DropDown {
-                                    model: ["Nunca", "Depois de 30 s", "Depois de 1 min", "Depois de 2 min", "Depois de 5 min", "Depois de 10 min"];
+                                    model: [@tr("Nunca"), @tr("Depois de 30 s"), @tr("Depois de 1 min"), @tr("Depois de 2 min"), @tr("Depois de 5 min"), @tr("Depois de 10 min")];
                                     current-index <=> root.release-index;
                                     selected(i) => { root.set-release(i); }
                                 }
                             }
                         }
                         SettingsSection {
-                            title: "Aplicação";
+                            title: @tr("Aplicação");
                             SettingsCard {
                                 icon: @image-url("icons/list-checks.svg");
-                                title: "Regras de aplicativos";
-                                keywords: "jogo programa exe exceção pausar ignorar";
-                                description: "Definir diferentes regras de reprodução dos wallpapers baseado no aplicativo sendo executado.";
+                                title: @tr("Regras de aplicativos");
+                                keywords: @tr("jogo programa exe exceção pausar ignorar");
+                                description: @tr("Definir diferentes regras de reprodução dos wallpapers baseado no aplicativo sendo executado.");
                                 ChevronButton {
                                     icon: root.rules-expanded ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg");
-                                    tip: "Mostrar as regras";
+                                    tip: @tr("Mostrar as regras");
                                     clicked => { root.rules-expanded = !root.rules-expanded; }
                                 }
                             }
                             if root.rules-expanded || Search.settings != "": VerticalLayout {
                                 for rule[i] in root.app-rules: SettingsCard {
                                     title: rule.exe;
-                                    keywords: root.rules-expanded ? "regras de aplicativos jogo programa" : "";
-                                    description: rule.action == 0 ? "Pausa enquanto o app tem janela aberta." : rule.action == 1 ? "Nunca pausa o wallpaper, nem cobrindo a tela." : "Pausa e libera a memória na hora.";
+                                    keywords: root.rules-expanded ? @tr("regras de aplicativos jogo programa") : "";
+                                    description: rule.action == 0 ? @tr("Pausa enquanto o app tem janela aberta.") : rule.action == 1 ? @tr("Nunca pausa o wallpaper, nem cobrindo a tela.") : @tr("Pausa e libera a memória na hora.");
                                     indent: true;
                                     SecondaryButton {
-                                        text: "Remover";
+                                        text: @tr("Remover");
                                         icon: @image-url("icons/trash.svg");
                                         danger: true;
                                         clicked => { root.remove-app-rule(i); }
@@ -1787,18 +2229,18 @@ export component App inherits Window {
                                 }
                                 SettingsCard {
                                     indent: true;
-                                    title: "Nova regra";
-                                    keywords: root.rules-expanded ? "regras de aplicativos jogo programa" : "";
+                                    title: @tr("Nova regra");
+                                    keywords: root.rules-expanded ? @tr("regras de aplicativos jogo programa") : "";
                                     exe-edit := TextBox {
                                         width: 260px;
-                                        placeholder: "programa.exe (ex.: obs64.exe)";
+                                        placeholder: @tr("programa.exe (ex.: obs64.exe)");
                                     }
                                     action-box := DropDown {
                                         width: 180px;
-                                        model: ["Pausar", "Ignorar", "Liberar memória"];
+                                        model: [@tr("Pausar"), @tr("Ignorar"), @tr("Liberar memória")];
                                     }
                                     SecondaryButton {
-                                        text: "Adicionar";
+                                        text: @tr("Adicionar");
                                         icon: @image-url("icons/plus.svg");
                                         clicked => {
                                             root.add-app-rule(exe-edit.text, action-box.current-index);
@@ -1813,12 +2255,12 @@ export component App inherits Window {
                     // Plano de fundo
                     if root.settings-tab == 2: VerticalLayout {
                         SettingsSection {
-                            title: "Aparência & comportamento";
+                            title: @tr("Aparência & comportamento");
                             SettingsCard {
                                 icon: @image-url("icons/wallpaper.svg");
-                                title: "Imagem da Área de Trabalho";
-                                keywords: "fundo";
-                                description: "Definir uma imagem do wallpaper animado como papel de parede da área de trabalho.";
+                                title: @tr("Imagem da Área de Trabalho");
+                                keywords: @tr("fundo");
+                                description: @tr("Definir uma imagem do wallpaper animado como papel de parede da área de trabalho.");
                                 soon: true;
                                 ToggleSwitch {
                                     checked: false;
@@ -1827,31 +2269,31 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/scaling.svg");
-                                title: "Escolha um ajuste";
-                                keywords: "preencher ajustar esticar tamanho encaixe";
-                                description: "Algoritmo de dimensionamento do wallpaper.";
+                                title: @tr("Escolha um ajuste");
+                                keywords: @tr("preencher ajustar esticar tamanho encaixe");
+                                description: @tr("Algoritmo de dimensionamento do wallpaper.");
                                 DropDown {
-                                    model: ["Preencher", "Ajustar", "Esticar"];
+                                    model: [@tr("Preencher"), @tr("Ajustar"), @tr("Esticar")];
                                     current-index <=> root.fit;
                                     selected(i) => { root.set-fit(i); }
                                 }
                             }
                             SettingsCard {
                                 icon: @image-url("icons/columns-2.svg");
-                                title: "Disposição";
-                                keywords: "tela span duplicar monitor";
-                                description: "Como o wallpaper é aplicado às telas conectadas.";
+                                title: @tr("Disposição");
+                                keywords: @tr("tela span duplicar monitor");
+                                description: @tr("Como o wallpaper é aplicado às telas conectadas.");
                                 DropDown {
-                                    model: ["Tela", "Span", "Duplicar"];
+                                    model: [@tr("Tela"), @tr("Span"), @tr("Duplicar")];
                                     current-index <=> root.arrangement;
                                     selected(i) => { root.set-arrangement(i); }
                                 }
                             }
                             SettingsCard {
                                 icon: @image-url("icons/monitor-play.svg");
-                                title: "Sempre selecionar a tela ao escolher o wallpaper";
-                                keywords: "perguntar";
-                                description: "Com mais de um monitor, clicar num wallpaper abre a escolha do monitor.";
+                                title: @tr("Sempre selecionar a tela ao escolher o wallpaper");
+                                keywords: @tr("perguntar");
+                                description: @tr("Com mais de um monitor, clicar num wallpaper abre a escolha do monitor.");
                                 ToggleSwitch {
                                     checked <=> root.ask-monitor;
                                     toggled(v) => { root.set-ask-monitor(v); }
@@ -1859,21 +2301,21 @@ export component App inherits Window {
                             }
                         }
                         SettingsSection {
-                            title: "Plugins";
+                            title: @tr("Plugins");
                             SettingsCard {
                                 icon: @image-url("icons/clapperboard.svg");
-                                title: "Reprodutor de vídeo";
-                                keywords: "plugin player";
-                                description: "Media Foundation do Windows, um decodificador por vídeo mesmo em vários monitores.";
+                                title: @tr("Reprodutor de vídeo");
+                                keywords: @tr("plugin player");
+                                description: @tr("Media Foundation do Windows, um decodificador por vídeo mesmo em vários monitores.");
                                 DropDown {
-                                    model: ["Media Foundation"];
+                                    model: [@tr("Media Foundation")];
                                     current-index: 0;
                                 }
                             }
                             SettingsCard {
-                                title: "Decodificação via GPU";
-                                keywords: "reprodutor de vídeo hardware";
-                                description: "Sempre na placa de vídeo.";
+                                title: @tr("Decodificação via GPU");
+                                keywords: @tr("reprodutor de vídeo hardware");
+                                description: @tr("Sempre na placa de vídeo.");
                                 indent: true;
                                 ToggleSwitch {
                                     checked: true;
@@ -1882,9 +2324,9 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/globe.svg");
-                                title: "Navegador";
-                                keywords: "plugin site internet";
-                                description: "Wallpapers de página web e URL do YouTube.";
+                                title: @tr("Navegador");
+                                keywords: @tr("plugin site internet");
+                                description: @tr("Wallpapers de página web e URL do YouTube.");
                                 soon: true;
                             }
                         }
@@ -1893,21 +2335,21 @@ export component App inherits Window {
                     // Protetor de tela
                     if root.settings-tab == 3: VerticalLayout {
                         SettingsSection {
-                            title: "Aparência & comportamento";
+                            title: @tr("Aparência & comportamento");
                             SettingsCard {
                                 icon: @image-url("icons/timer.svg");
-                                title: "Após o tempo de inatividade selecionado, usar o wallpaper atual como protetor de tela.";
+                                title: @tr("Após o tempo de inatividade selecionado, usar o wallpaper atual como protetor de tela.");
                                 soon: true;
                                 DropDown {
                                     enabled: false;
-                                    model: ["Off"];
+                                    model: [@tr("Off")];
                                     current-index: 0;
                                 }
                             }
                             SettingsCard {
                                 icon: @image-url("icons/log-in.svg");
-                                title: "Ao retornar, exibir tela de logon";
-                                keywords: "protetor de tela senha";
+                                title: @tr("Ao retornar, exibir tela de logon");
+                                keywords: @tr("protetor de tela senha");
                                 soon: true;
                                 ToggleSwitch {
                                     checked: false;
@@ -1916,8 +2358,8 @@ export component App inherits Window {
                             }
                             SettingsCard {
                                 icon: @image-url("icons/moon.svg");
-                                title: "Desvanecer para preto antes de começar";
-                                keywords: "protetor de tela escurecer";
+                                title: @tr("Desvanecer para preto antes de começar");
+                                keywords: @tr("protetor de tela escurecer");
                                 soon: true;
                                 ToggleSwitch {
                                     checked: true;
@@ -1930,70 +2372,70 @@ export component App inherits Window {
                     // Sistema
                     if root.settings-tab == 4: VerticalLayout {
                         SettingsSection {
-                            title: "Aparência & comportamento";
+                            title: @tr("Aparência & comportamento");
                             SettingsCard {
                                 icon: @image-url("icons/panel-bottom.svg");
-                                title: "Tema da Barra de Tarefas";
-                                keywords: "transparente";
-                                description: "Alterar a aparência da barra de tarefas do sistema.";
+                                title: @tr("Tema da Barra de Tarefas");
+                                keywords: @tr("transparente");
+                                description: @tr("Alterar a aparência da barra de tarefas do sistema.");
                                 soon: true;
                                 DropDown {
                                     enabled: false;
-                                    model: ["Desligado"];
+                                    model: [@tr("Desligado")];
                                     current-index: 0;
                                 }
                             }
                         }
                         SettingsSection {
-                            title: "Motor";
+                            title: @tr("Motor");
                             SettingsCard {
                                 icon: @image-url("icons/cpu.svg");
-                                title: root.engine-running ? "Motor ativo" : "Motor parado";
-                                keywords: "iniciar parar memória";
-                                description: root.engine-running ? "Toca os wallpapers e as skins. " + root.engine-detail : "Nenhum wallpaper animado na tela.";
+                                title: root.engine-running ? @tr("Motor ativo") : @tr("Motor parado");
+                                keywords: @tr("iniciar parar memória");
+                                description: root.engine-running ? @tr("Toca os wallpapers e as skins.") + " " + root.engine-detail : @tr("Nenhum wallpaper animado na tela.");
                                 if !root.engine-running: PrimaryButton {
                                     icon: @image-url("icons/play.svg");
-                                    text: "Iniciar";
+                                    text: @tr("Iniciar");
                                     clicked => { root.start-engine(); }
                                 }
                                 if root.engine-running: SecondaryButton {
                                     icon: @image-url("icons/square.svg");
-                                    text: "Parar";
+                                    text: @tr("Parar");
                                     danger: true;
                                     clicked => { root.stop-engine(); }
                                 }
                             }
                         }
                         SettingsSection {
-                            title: "Desenvolvedor";
+                            title: @tr("Desenvolvedor");
                             SettingsCard {
                                 icon: @image-url("icons/file-text.svg");
-                                title: "Arquivo de log";
-                                keywords: "registro erro";
-                                description: "O que o motor fez: monitores, pausas, memória liberada.";
+                                title: @tr("Arquivo de log");
+                                keywords: @tr("registro erro");
+                                description: @tr("O que o motor fez: monitores, pausas, memória liberada.");
                                 ChevronButton {
-                                    tip: "Abrir o registro";
+                                    tip: @tr("Abrir o registro");
                                     clicked => { root.open-log(); }
                                 }
                             }
                             SettingsCard {
                                 icon: @image-url("icons/folder-cog.svg");
-                                title: "Pasta de dados";
-                                keywords: "arquivos configuração abrir";
+                                title: @tr("Pasta de dados");
+                                keywords: @tr("arquivos configuração abrir");
                                 description: root.data-path;
                                 ChevronButton {
-                                    tip: "Abrir a pasta";
+                                    tip: @tr("Abrir a pasta");
                                     clicked => { root.open-data-folder(); }
                                 }
                             }
                         }
                         SettingsSection {
-                            title: "Sobre";
+                            title: @tr("Sobre");
                             SettingsCard {
                                 icon: @image-url("icons/info.svg");
                                 title: "Kage " + root.version;
-                                keywords: "sobre versão";
-                                description: "Wallpaper animado e skins na área de trabalho, com motor em Rust. Ícones do Lucide (licença ISC).";
+                                keywords: @tr("sobre versão");
+                                description: @tr("Wallpaper animado e skins na área de trabalho, com motor em Rust. Ícones do Lucide (licença ISC).");
                             }
                         }
                     }
@@ -2114,10 +2556,10 @@ export component App inherits Window {
                                 title: root.viewed-name;
                                 dialog-width: 860px;
                                 secondary-icon: @image-url("icons/monitor.svg");
-                                secondary-text: "Escolher telas";
+                                secondary-text: @tr("Escolher telas");
                                 secondary => { root.open-skin(root.viewed-skin); }
                                 primary-icon: @image-url("icons/x.svg");
-                                primary-text: "Fechar";
+                                primary-text: @tr("Fechar");
                                 primary => { root.dialog = 0; }
                                 stage := Rectangle {
                                     property <MonitorItem> monitor: root.monitors[root.selected-monitor];
@@ -2137,7 +2579,7 @@ export component App inherits Window {
                                         // Maior que o quadro, encolhe até caber.
                                         property <float> shrink: Math.min(1, (parent.width - 32px) / Math.max(1px, self.real-width), (parent.height - 32px) / Math.max(1px, self.real-height));
                                         accessible-role: image;
-                                        accessible-label: "Visualização de " + root.viewed-name;
+                                        accessible-label: @tr("Visualização de {}", root.viewed-name);
                                         width: self.real-width * self.shrink;
                                         height: self.real-height * self.shrink;
                                         source: root.viewed-image;
@@ -2146,7 +2588,7 @@ export component App inherits Window {
                                     if root.viewed-state != 1: Rectangle {
                                         background: #000000a0;
                                         Text {
-                                            text: root.viewed-state == 0 ? "Desenhando a skin…" : "Não deu para desenhar esta skin.";
+                                            text: root.viewed-state == 0 ? @tr("Desenhando a skin…") : @tr("Não deu para desenhar esta skin.");
                                             color: #ffffff;
                                             font-size: 14px;
                                         }
@@ -2156,9 +2598,9 @@ export component App inherits Window {
 
                             // 4. Sobre
                             if root.dialog == 4: Dialog {
-                                title: "Sobre";
+                                title: @tr("Sobre");
                                 dialog-width: 520px;
-                                primary-text: "OK";
+                                primary-text: @tr("OK");
                                 primary => { root.dialog = 0; }
                                 // 180 px cabe na janela no tamanho mínimo, com o caminho em três linhas.
                                 Rectangle {
@@ -2181,9 +2623,9 @@ export component App inherits Window {
                                     wrap: word-wrap;
                                 }
                                 for row in [
-                                    { label: "Tipo", value: root.about-kind },
-                                    { label: "Tamanho", value: root.about-size },
-                                    { label: "Arquivo", value: root.about-path },
+                                    { label: @tr("Tipo"), value: root.about-kind },
+                                    { label: @tr("Tamanho"), value: root.about-size },
+                                    { label: @tr("Arquivo"), value: root.about-path },
                                 ]: HorizontalLayout {
                                     spacing: 12px;
                                     Text {
@@ -2195,7 +2637,7 @@ export component App inherits Window {
                                         text: row.value;
                                         color: Theme.text;
                                         // O caminho não tem onde quebrar por palavra: quebra por letra.
-                                        wrap: row.label == "Arquivo" ? TextWrap.char-wrap : TextWrap.word-wrap;
+                                        wrap: row.label == @tr("Arquivo") ? TextWrap.char-wrap : TextWrap.word-wrap;
                                         // Largura fixa (520 - 2 x 24 de margem - 80 - 12): sem ela o layout
                                         // mede a altura antes de saber a largura e corta a última linha.
                                         width: 380px;
@@ -2205,23 +2647,23 @@ export component App inherits Window {
 
                             // 5. Customizar
                             if root.dialog == 5: Dialog {
-                                title: "Customizar";
+                                title: @tr("Customizar");
                                 dialog-width: 560px;
                                 secondary-icon: @image-url("icons/rotate-ccw.svg");
-                                secondary-text: "Restaurar padrão";
+                                secondary-text: @tr("Restaurar padrão");
                                 secondary => { root.reset-look(); }
-                                primary-text: "OK";
+                                primary-text: @tr("OK");
                                 primary => { root.dialog = 0; }
                                 Text {
-                                    text: root.about-title + ": o ajuste vale só para este wallpaper. Sem ajuste de cor, o vídeo vai direto da placa de vídeo para a tela.";
+                                    text: @tr("{}: o ajuste vale só para este wallpaper. Sem ajuste de cor, o vídeo vai direto da placa de vídeo para a tela.", root.about-title);
                                     color: Theme.secondary;
                                     wrap: word-wrap;
                                 }
                                 for row[i] in [
-                                    { label: "Velocidade", min: 25, max: 200 },
-                                    { label: "Brilho", min: 0, max: 200 },
-                                    { label: "Contraste", min: 0, max: 200 },
-                                    { label: "Saturação", min: 0, max: 200 },
+                                    { label: @tr("Velocidade"), min: 25, max: 200 },
+                                    { label: @tr("Brilho"), min: 0, max: 200 },
+                                    { label: @tr("Contraste"), min: 0, max: 200 },
+                                    { label: @tr("Saturação"), min: 0, max: 200 },
                                 ]: look-row := Rectangle {
                                     height: 60px;
                                     border-radius: 4px;
@@ -2264,20 +2706,20 @@ export component App inherits Window {
 
                             // 6. Editar
                             if root.dialog == 6: Dialog {
-                                title: "Editar";
+                                title: @tr("Editar");
                                 dialog-width: 480px;
-                                secondary-text: "Cancelar";
+                                secondary-text: @tr("Cancelar");
                                 secondary => { root.dialog = 0; }
                                 primary-icon: @image-url("icons/save.svg");
-                                primary-text: "Salvar";
+                                primary-text: @tr("Salvar");
                                 primary => { root.rename-wallpaper(title-edit.text); }
                                 Text {
-                                    text: "Nome do wallpaper na biblioteca. O arquivo não muda.";
+                                    text: @tr("Nome do wallpaper na biblioteca. O arquivo não muda.");
                                     color: Theme.secondary;
                                 }
                                 title-edit := TextBox {
                                     text: root.edit-title;
-                                    placeholder: "Nome";
+                                    placeholder: @tr("Nome");
                                     accepted(text) => { root.rename-wallpaper(text); }
                                     left => { dialog-keys.focus(); }
                                 }
@@ -2285,9 +2727,9 @@ export component App inherits Window {
 
                             // 7. Tema
                             if root.dialog == 7: Dialog {
-                                title: "Tema";
+                                title: @tr("Tema");
                                 dialog-width: 620px;
-                                primary-text: "OK";
+                                primary-text: @tr("OK");
                                 primary => { root.dialog = 0; }
                                 VerticalLayout {
                                     spacing: 4px;
@@ -2302,7 +2744,7 @@ export component App inherits Window {
                                 HorizontalLayout {
                                     SecondaryButton {
                                         icon: @image-url("icons/folder-open.svg");
-                                        text: "Abrir";
+                                        text: @tr("Abrir");
                                         clicked => { root.add-backdrop(); }
                                     }
                                     Rectangle { horizontal-stretch: 1; }
@@ -2332,12 +2774,12 @@ export component App inherits Window {
                                             alignment: center;
                                             horizontal-stretch: 1;
                                             Text {
-                                                text: "Cor";
+                                                text: @tr("Cor");
                                                 color: Theme.text;
                                                 font-size: 14px;
                                             }
                                             Text {
-                                                text: "Configurações de cor do Windows";
+                                                text: @tr("Configurações de cor do Windows");
                                                 color: Theme.link;
                                                 font-size: 12px;
                                                 accessible-role: button;
@@ -2354,7 +2796,7 @@ export component App inherits Window {
                                             Segmented {
                                                 width: 306px;
                                                 icons: [@image-url("icons/app-window.svg"), @image-url("icons/sun.svg"), @image-url("icons/moon.svg")];
-                                                options: ["Sistema", "Claro", "Escuro"];
+                                                options: [@tr("Sistema"), @tr("Claro"), @tr("Escuro")];
                                                 selected <=> root.theme-choice;
                                                 changed(i) => { root.set-theme(i); }
                                             }
@@ -2365,9 +2807,9 @@ export component App inherits Window {
 
                             // 9. Sobre o Kage (menu "...")
                             if root.dialog == 9: Dialog {
-                                title: "Sobre o Kage";
+                                title: @tr("Sobre o Kage");
                                 dialog-width: 440px;
-                                primary-text: "OK";
+                                primary-text: @tr("OK");
                                 primary => { root.dialog = 0; }
                                 VerticalLayout {
                                     spacing: 12px;
@@ -2383,23 +2825,23 @@ export component App inherits Window {
                                     VerticalLayout {
                                         spacing: 4px;
                                         Text {
-                                            text: "Versão " + root.version;
+                                            text: @tr("Versão {}", root.version);
                                             color: Theme.text;
                                             font-size: 15px;
                                             font-weight: 600;
                                         }
                                         Text {
-                                            text: "Wallpaper animado e skins na área de trabalho, com motor em Rust.";
+                                            text: @tr("Wallpaper animado e skins na área de trabalho, com motor em Rust.");
                                             color: Theme.secondary;
                                             wrap: word-wrap;
                                         }
                                         Text {
-                                            text: "Interface feita com Slint. Ícones do Lucide (licença ISC).";
+                                            text: @tr("Interface feita com Slint. Ícones do Lucide (licença ISC).");
                                             color: Theme.muted;
                                             font-size: 12px;
                                         }
                                         Text {
-                                            text: "Uso pessoal livre; venda e uso comercial não (PolyForm Noncommercial 1.0.0).";
+                                            text: @tr("Uso pessoal livre; venda e uso comercial não (PolyForm Noncommercial 1.0.0).");
                                             color: Theme.muted;
                                             font-size: 12px;
                                             wrap: word-wrap;
@@ -2411,13 +2853,13 @@ export component App inherits Window {
                             // 10. Atualizações (menu "...")
                             if root.dialog == 10: Dialog {
                                 property <bool> busy: root.update-state == 1 || root.update-state == 4 || root.update-state == 5;
-                                title: "Atualizações";
+                                title: @tr("Atualizações");
                                 dialog-width: 540px;
                                 secondary-icon: @image-url("icons/refresh-cw.svg");
-                                secondary-text: self.busy ? "" : "Procurar de novo";
+                                secondary-text: self.busy ? "" : @tr("Procurar de novo");
                                 secondary => { root.check-update(); }
                                 primary-icon: root.update-state >= 3 ? @image-url("icons/download.svg") : @image-url("icons/check.svg");
-                                primary-text: root.update-state == 3 ? "Atualizar agora" : root.update-state == 4 ? "Baixando..." : root.update-state == 5 ? "Instalando..." : "OK";
+                                primary-text: root.update-state == 3 ? @tr("Atualizar agora") : root.update-state == 4 ? @tr("Baixando...") : root.update-state == 5 ? @tr("Instalando...") : @tr("OK");
                                 primary-enabled: !self.busy || root.update-state == 1;
                                 primary => {
                                     if root.update-state == 3 {
@@ -2447,13 +2889,13 @@ export component App inherits Window {
                                             spacing: 2px;
                                             Text {
                                                 width: 420px;
-                                                text: root.update-state == 1 ? "Procurando versão nova..."
-                                                    : root.update-state == 2 ? "O Kage está em dia"
-                                                    : root.update-state == 3 ? "Versão " + root.update-version + " disponível"
-                                                    : root.update-state == 4 ? "Baixando a versão " + root.update-version + " (" + Math.round(root.update-progress * 100) + "%)"
-                                                    : root.update-state == 5 ? "Instalando a versão " + root.update-version
-                                                    : root.update-state == 6 ? "Não deu para atualizar"
-                                                    : "Versão " + root.version;
+                                                text: root.update-state == 1 ? @tr("Procurando versão nova...")
+                                                    : root.update-state == 2 ? @tr("O Kage está em dia")
+                                                    : root.update-state == 3 ? @tr("Versão {} disponível", root.update-version)
+                                                    : root.update-state == 4 ? @tr("Baixando a versão {} ({}%)", root.update-version, Math.round(root.update-progress * 100))
+                                                    : root.update-state == 5 ? @tr("Instalando a versão {}", root.update-version)
+                                                    : root.update-state == 6 ? @tr("Não deu para atualizar")
+                                                    : @tr("Versão {}", root.version);
                                                 color: Theme.text;
                                                 font-size: 15px;
                                                 font-weight: 600;
@@ -2485,7 +2927,7 @@ export component App inherits Window {
                                 if root.update-state >= 3 && root.update-state <= 5 && root.update-notes != "": VerticalLayout {
                                     spacing: 8px;
                                     Text {
-                                        text: "O que muda na versão " + root.update-version;
+                                        text: @tr("O que muda na versão {}", root.update-version);
                                         color: Theme.text;
                                         font-size: 14px;
                                         font-weight: 600;
@@ -2509,12 +2951,12 @@ export component App inherits Window {
                                     }
                                 }
                                 Check {
-                                    text: "Procurar versão nova ao abrir o Kage";
+                                    text: @tr("Procurar versão nova ao abrir o Kage");
                                     checked <=> root.check-updates;
                                     toggled(v) => { root.set-check-updates(v); }
                                 }
                                 Text {
-                                    text: "Ver todas as versões no GitHub";
+                                    text: @tr("Ver todas as versões no GitHub");
                                     color: Theme.link;
                                     font-size: 12px;
                                     accessible-role: button;
@@ -2529,9 +2971,9 @@ export component App inherits Window {
 
                             // 11. Novidades (menu "..." e primeira abertura de uma versão nova)
                             if root.dialog == 11: Dialog {
-                                title: "Novidades";
+                                title: @tr("Novidades");
                                 dialog-width: 560px;
-                                primary-text: "OK";
+                                primary-text: @tr("OK");
                                 primary => { root.dialog = 0; }
                                 Rectangle {
                                     height: Math.min(notes-list.preferred-height, 420px);
@@ -2551,7 +2993,7 @@ export component App inherits Window {
                                                     HorizontalLayout {
                                                         spacing: 10px;
                                                         Text {
-                                                            text: "Versão " + note.version;
+                                                            text: @tr("Versão {}", note.version);
                                                             color: Theme.text;
                                                             font-size: 15px;
                                                             font-weight: 600;
@@ -2565,7 +3007,7 @@ export component App inherits Window {
                                                                 border-radius: 10px;
                                                                 background: Theme.accent-soft;
                                                                 installed-text := Text {
-                                                                    text: "Instalada";
+                                                                    text: @tr("Instalada");
                                                                     color: Theme.accent-text;
                                                                     font-size: 11px;
                                                                     font-weight: 600;

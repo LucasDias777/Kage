@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::Color;
+use crate::path::Seg;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
@@ -39,6 +40,7 @@ pub enum Item {
     Image(ImageItem),
     Shape(ShapeItem),
     Line(LineItem),
+    Path(PathItem),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +73,18 @@ pub enum Effect {
     Border,
 }
 
+/// O que fazer com o texto que não cabe no medidor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Clip {
+    /// Passa do retângulo.
+    #[default]
+    None,
+    /// `ClipString=1`: uma linha, com reticências no fim.
+    Ellipsis,
+    /// `ClipString=2`: quebra em linhas; a que não cabe na altura termina em reticências.
+    Wrap,
+}
+
 /// Texto desenhado dentro do retângulo do medidor, com o alinhamento feito pelo DirectWrite,
 /// como no Rainmeter.
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +100,7 @@ pub struct TextItem {
     pub v_align: Align,
     pub antialias: bool,
     pub effect: Option<(Effect, Color)>,
+    pub clip: Clip,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -97,6 +112,10 @@ pub struct ImageItem {
     pub h: f32,
     /// 0 a 255.
     pub alpha: u8,
+    /// `CornerRadius`: cantos arredondados.
+    pub radius: f32,
+    /// `PreserveAspectRatio=2`: cobre o retângulo inteiro e corta a sobra.
+    pub cover: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,4 +141,16 @@ pub struct LineItem {
     pub to: (f32, f32),
     pub color: Color,
     pub width: f32,
+    /// `StrokeStartCap Round` ou `StrokeEndCap Round`.
+    pub round: bool,
+}
+
+/// Contorno livre: arco de mostrador, painel cortado, ícone ou gráfico.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathItem {
+    pub segs: Vec<Seg>,
+    pub fill: Option<Color>,
+    pub stroke: Option<(Color, f32)>,
+    /// Pontas e quinas arredondadas.
+    pub round: bool,
 }

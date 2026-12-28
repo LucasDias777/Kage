@@ -9,6 +9,8 @@ mod color;
 mod draw;
 pub mod formula;
 pub mod ini;
+pub mod moon;
+pub mod path;
 pub mod rainmeter;
 mod skin;
 pub mod strftime;
@@ -17,10 +19,13 @@ mod vars;
 
 pub use color::Color;
 pub use draw::{
-    Align, BackgroundFit, BackgroundImage, Effect, Frame, ImageItem, Item, LineItem, ShapeItem, ShapeKind, TextItem,
-    TextStyle,
+    Align, BackgroundFit, BackgroundImage, Clip, Effect, Frame, ImageItem, Item, LineItem, PathItem, ShapeItem,
+    ShapeKind, TextItem, TextStyle,
 };
-pub use skin::{Action, MouseEvent, Skin, TextMeasurer, parse_actions};
+pub use path::Seg;
+pub use skin::{Action, DEFAULT_LANGUAGE, InputBox, MouseEvent, OptionKind, Skin, SkinOption, TextMeasurer, parse_actions};
 pub use strftime::DateTime;
-pub use system::{NoSystem, NowPlaying, SystemProbe};
+pub use system::{
+    Battery, Demo, Drive, Forecast, Gpu, Info, NoSystem, NowPlaying, Process, SystemProbe, Volume, Weather, WeatherState,
+};
 pub use vars::Variables;

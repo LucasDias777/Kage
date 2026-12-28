@@ -12,40 +12,36 @@ mod files;
 mod frame;
 mod monitors;
 mod notes;
+mod pictures;
 mod place;
 mod search;
 mod single;
+mod skinlist;
 mod skinpack;
 mod startup;
 mod theme;
 mod update;
 
 use std::cell::{Cell, RefCell};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use kage_core::{
-    AppAction, AppRule, Arrangement, Backdrop, Config, Fit, Look, MAX_ACTIVE_SKINS, MediaKind, Rule, Scope,
-    SkinAnchor, SkinEntry, SkinHover, SkinLayer, ThemeChoice, Wallpaper, skin_key,
+    AppAction, AppRule, Arrangement, Backdrop, Config, Fit, Language, Look, MAX_ACTIVE_SKINS, MediaKind, Rule, Scope,
+    SideMenu, SkinAnchor, SkinEntry, SkinHover, SkinLayer, ThemeChoice, Wallpaper, skin_key, t, tf,
 };
+use kage_skins::OptionKind;
 use files::{Done, Jobs, Leave};
+use pictures::{Frame, Gallery, Picture, Pictured};
+use skinlist::{Filter, SkinGroup};
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 slint::include_modules!();
-
-/// Uma skin instalada. Pacotes copiados para outra tela (`Mond2`) entram como a mesma skin.
-#[derive(Clone)]
-struct SkinGroup {
-    key: String,
-    name: String,
-    suite: String,
-    config: String,
-    ini: PathBuf,
-}
 
 struct State {
     config: Config,
@@ -56,8 +52,7 @@ struct State {
     selected: usize,
     skins_path: PathBuf,
     groups: Vec<SkinGroup>,
-    /// 0 todas, 1 ligadas, 2 favoritas, 3 em diante: um pacote.
-    skin_filter: i32,
+    skin_filter: Filter,
     skin_search: String,
     /// Skin aberta no diálogo das telas ou nas configurações.
     skin_open: Option<String>,
@@ -109,6 +104,8 @@ const HOVERS: [SkinHover; 4] = [SkinHover::None, SkinHover::Hide, SkinHover::Fad
 /// Altura do centro de uma skin recém-ligada, em percentual da altura da tela. Vale igual para o
 /// Relógio que já vem ligado e para a skin ligada pela aba Skins.
 const NEW_SKIN_HEIGHT: f32 = 35.0;
+/// Quanto esperar os cards pararem de mudar de tamanho para refazer as fotos.
+const CARDS_SETTLE: Duration = Duration::from_millis(120);
 /// Quanto esperar a janela parar de mexer para guardar o tamanho e a posição.
 const PLACE_SETTLES: Duration = Duration::from_millis(600);
 
@@ -124,17 +121,22 @@ fn main() -> Result<(), slint::PlatformError> {
     if single::hand_over(command, previous) {
         return Ok(());
     }
-    let ui = App::new()?;
-    ui.set_version(update::current_version().into());
+    // O estado vem antes da janela: nele está o idioma em que ela nasce.
     let state: Shared = Rc::new(RefCell::new(load_state()));
+    let ui = App::new()?;
+    speak(&ui, state.borrow().config.general.language);
+    ui.set_version(update::current_version().into());
     {
         let s = state.borrow();
         let original = (ui.get_default_width(), ui.get_default_height());
         place::restore(ui.window(), s.config.window, s.config.general.center_window, original, &s.monitors);
+        ui.set_menu_width(s.config.side_menu.width.clamp(200.0, 400.0));
+        ui.set_menu_closed(s.config.side_menu.closed);
     }
     if !engine::is_running() {
         let _ = engine::start();
     }
+    use_scale(&ui, frame::system_scale());
     refresh(&ui, &state.borrow());
     spawn_thumbnails(&ui, &state.borrow());
     spawn_skin_previews(&ui, &state.borrow());
@@ -144,14 +146,11 @@ fn main() -> Result<(), slint::PlatformError> {
     wire(&ui, &state, &toast_timer);
     wire_updates(&ui, &state, &toast_timer);
 
-    let times: Vec<SharedString> = carousel::TIMES.iter().map(|(_, label)| (*label).into()).collect();
-    ui.set_carousel_times(ModelRc::new(VecModel::from(times)));
     clean_old_previews();
 
     // Atualização: limpa a troca anterior, conta que atualizou e procura versão nova alguns
     // segundos depois de abrir.
     update::clean_leftovers();
-    ui.set_release_notes(release_notes_model());
     welcome_new_version(&ui, &state);
     run_ui_command(&ui, &state, &toast_timer, command);
     let first_check = Timer::default();
@@ -198,12 +197,13 @@ fn main() -> Result<(), slint::PlatformError> {
     let single_timer_for_drops = toast_timer.clone();
     let placed = state.clone();
     let _ = slint::spawn_local(async move {
-        use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+        use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent, winit::keyboard::ModifiersState};
         let Some(ui) = weak.upgrade() else { return };
         if ui.window().winit_window().await.is_err() {
             return;
         }
         frame::add_shadow(ui.window());
+        use_scale(&ui, ui.window().scale_factor());
         if previous.is_some() {
             single::bring_forward(ui.window());
         }
@@ -219,11 +219,25 @@ fn main() -> Result<(), slint::PlatformError> {
         let settled = Timer::default();
         let landed = Timer::default();
         let (landing, landing_toast) = (placed.clone(), single_timer_for_drops);
+        let held = Cell::new(ModifiersState::empty());
         ui.window().on_winit_window_event(move |window, event| {
             if let Some(ui) = weak.upgrade() {
                 note_press(&ui, window.scale_factor(), event);
+                // Ctrl+B recolhe e abre a barra da esquerda, onde quer que o teclado esteja.
+                if let WindowEvent::ModifiersChanged(now) = event {
+                    held.set(now.state());
+                }
+                if held.get() == ModifiersState::CONTROL && is_letter(event, "b") {
+                    ui.invoke_toggle_menu();
+                }
             }
             match event {
+                // Foi para um monitor com outra escala.
+                WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                    if let Some(ui) = weak.upgrade() {
+                        use_scale(&ui, *scale_factor as f32);
+                    }
+                }
                 WindowEvent::HoveredFile(path) => {
                     if let Some(ui) = weak.upgrade() {
                         file_over(&ui, &landing, path);
@@ -280,40 +294,22 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.run()
 }
 
+/// Põe a janela num idioma: os textos das telas trocam na hora, e o que é montado aqui vem de novo.
+fn speak(ui: &App, language: Language) {
+    kage_core::set_language(language);
+    let _ = slint::select_bundled_translation(language.code());
+    ui.set_language(language.index() as i32);
+    let times: Vec<SharedString> = (0..carousel::TIMES.len()).map(|i| carousel::time_label(i).into()).collect();
+    ui.set_carousel_times(ModelRc::new(VecModel::from(times)));
+    ui.set_release_notes(release_notes_model());
+}
+
 fn config_mtime() -> Option<SystemTime> {
     std::fs::metadata(kage_core::config_path()).and_then(|m| m.modified()).ok()
 }
 
 fn default_skins_path() -> PathBuf {
     std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Documents").join("Rainmeter").join("Skins")
-}
-
-/// Agrupa as skins instaladas pela chave: `Mond\Clock` e `Mond2\Clock` viram "Clock" do pacote "Mond".
-fn skin_groups(installed: Vec<(String, PathBuf)>) -> Vec<SkinGroup> {
-    let mut groups: Vec<SkinGroup> = Vec::new();
-    for (config, ini) in installed {
-        let key = skin_key(&config);
-        let original_suite = config.split('\\').next().unwrap_or(&config).to_string();
-        let copy = original_suite.ends_with(|c: char| c.is_ascii_digit());
-        match groups.iter_mut().find(|g| g.key == key) {
-            // Fica com o pacote original (sem número no fim) quando ele existe.
-            Some(group) if !copy => {
-                group.config = config.clone();
-                group.ini = ini;
-                group.suite = original_suite;
-            }
-            Some(_) => {}
-            None => groups.push(SkinGroup {
-                name: config.rsplit('\\').next().unwrap_or(&config).to_string(),
-                suite: original_suite.trim_end_matches(|c: char| c.is_ascii_digit()).trim().to_string(),
-                key,
-                config,
-                ini,
-            }),
-        }
-    }
-    groups.sort_by_key(|g| (g.suite.to_lowercase(), g.name.to_lowercase()));
-    groups
 }
 
 /// Lê o config.json. Se ele existir e não abrir, é posto de lado (`config.ilegivel-<data>.json`)
@@ -348,6 +344,10 @@ fn adopt_library_files(config: &mut Config) {
 fn load_state() -> State {
     let first_run = !kage_core::config_path().exists();
     let mut config = load_config_or_set_aside();
+    if first_run {
+        config.general.language = Language::from_windows(unsafe { GetUserDefaultUILanguage() });
+    }
+    kage_core::set_language(config.general.language);
     let setup = kage_skins::rainmeter::default_ini().and_then(|p| kage_skins::rainmeter::read(&p).ok());
     let skins_path = setup.as_ref().map(|s| s.skins_path.clone()).unwrap_or_else(default_skins_path);
     let monitors = monitors::enumerate();
@@ -390,7 +390,7 @@ fn load_state() -> State {
         let _ = config.save();
     }
     let selected = monitors.iter().position(|m| m.primary).unwrap_or(0);
-    let groups = skin_groups(kage_skins::rainmeter::installed(&skins_path));
+    let groups = skinlist::groups(kage_skins::rainmeter::installed(&skins_path));
     State {
         known: config.clone(),
         config,
@@ -398,7 +398,7 @@ fn load_state() -> State {
         selected,
         skins_path,
         groups,
-        skin_filter: 0,
+        skin_filter: Filter::All,
         skin_search: String::new(),
         skin_open: None,
         skin_instance: 0,
@@ -442,9 +442,9 @@ fn monitor_at(monitors: &[monitors::Monitor], x: i32, y: i32) -> Option<&monitor
 
 // ---------- imagens (com cache: o refresh roda a cada ação) ----------
 
-/// Imagens guardadas: uma tela 4K cheia de cards (12 por 11) e uma folga. Uma miniatura ocupa uns
-/// 400 KB; passou disto, sai a que não aparece há mais tempo.
-const MAX_IMAGES: usize = 160;
+/// Imagens soltas guardadas (monitores, diálogos, fundos), uns 400 KB cada; as das grades ficam em
+/// [`pictures`]. Passou disto, sai a que não aparece há mais tempo.
+const MAX_IMAGES: usize = 40;
 
 struct CachedImage {
     modified: SystemTime,
@@ -497,71 +497,70 @@ fn image_or_empty(path: Option<PathBuf>) -> (Image, bool) {
     }
 }
 
-/// Miniatura gerada pelo motor na pasta do Kage.
+/// Onde fica a miniatura que o motor gera, exista ela ou não.
+fn thumbnail_file(id: &str) -> PathBuf {
+    kage_core::thumbnails_dir().join(format!("{id}.jpg"))
+}
+
+/// A miniatura, se já foi gerada.
 fn thumbnail_path(id: &str) -> Option<PathBuf> {
-    let generated = kage_core::thumbnails_dir().join(format!("{id}.jpg"));
-    generated.is_file().then_some(generated)
+    Some(thumbnail_file(id)).filter(|p| p.is_file())
 }
 
 fn thumbnail(w: &Wallpaper) -> (Image, bool) {
     image_or_empty(thumbnail_path(&w.id))
 }
 
-/// Os wallpapers do filtro e da busca. A miniatura só sai do disco quando a janela pede a linha, e
-/// ela só pede as que estão à vista.
-struct Library(Vec<WallpaperItem>);
-
-impl slint::Model for Library {
-    type Data = WallpaperItem;
-
-    fn row_count(&self) -> usize {
-        self.0.len()
-    }
-
-    fn row_data(&self, row: usize) -> Option<WallpaperItem> {
-        let mut item = self.0.get(row)?.clone();
-        (item.thumb, item.has_thumb) = image_or_empty(thumbnail_path(&item.id));
-        Some(item)
-    }
-
-    // A lista não muda depois de criada: cada refresh põe outra no lugar.
-    fn model_tracker(&self) -> &dyn slint::ModelTracker {
-        &()
+impl Pictured for WallpaperItem {
+    fn show(&mut self, picture: Picture) {
+        (self.thumb, self.has_thumb, self.waiting) = card_picture(picture);
     }
 }
 
-/// Lista do carrossel: como na biblioteca, a miniatura só é lida quando a linha aparece.
-struct CarouselList(Vec<(String, CarouselItem)>);
-
-impl slint::Model for CarouselList {
-    type Data = CarouselItem;
-
-    fn row_count(&self) -> usize {
-        self.0.len()
-    }
-
-    fn row_data(&self, row: usize) -> Option<CarouselItem> {
-        let (id, item) = self.0.get(row)?;
-        let mut item = item.clone();
-        (item.thumb, item.has_thumb) = image_or_empty(thumbnail_path(id));
-        Some(item)
-    }
-
-    fn model_tracker(&self) -> &dyn slint::ModelTracker {
-        &()
+impl Pictured for CarouselItem {
+    fn show(&mut self, picture: Picture) {
+        (self.thumb, self.has_thumb, _) = card_picture(picture);
     }
 }
 
-/// O `-c` separa das prévias antigas, que tinham o fundo pintado ou o desenho fora do meio.
+impl Pictured for SkinCard {
+    fn show(&mut self, picture: Picture) {
+        (self.preview, self.has_preview, self.waiting) = card_picture(picture);
+    }
+}
+
+/// Foto, se existe e se ainda está sendo aberta.
+fn card_picture(picture: Picture) -> (Image, bool, bool) {
+    match picture {
+        Picture::Ready(image) => (image, true, false),
+        Picture::Waiting => (Image::default(), false, true),
+        Picture::Missing => (Image::default(), false, false),
+    }
+}
+
+/// Ícones dos cards e fotos das grades no tamanho da tela em que a janela está.
+fn use_scale(ui: &App, scale: f32) {
+    pictures::set_scale(scale);
+    let drawn = ui.global::<Drawn>();
+    drawn.set_options(pictures::icon(include_str!("../ui/icons/sliders-vertical.svg"), 17.0, scale));
+    drawn.set_star(pictures::icon(include_str!("../ui/icons/star.svg"), 16.0, scale));
+}
+
+/// Fim do nome das prévias de agora. O `-d` separa das antigas (fundo pintado, desenho fora do meio,
+/// um idioma só).
+const PREVIEW_END: &str = "-d.png";
+
+/// Uma prévia por idioma: os textos da skin mudam com ele.
 fn skin_preview_path(key: &str) -> PathBuf {
-    kage_core::thumbnails_dir().join("skins").join(format!("{}-c.png", kage_core::wallpaper_id(Path::new(key))))
+    let name = format!("{}-{}{PREVIEW_END}", kage_core::wallpaper_id(Path::new(key)), kage_core::language().code());
+    kage_core::thumbnails_dir().join("skins").join(name)
 }
 
 /// Apaga as prévias do jeito das versões anteriores.
 fn clean_old_previews() {
     let Ok(entries) = std::fs::read_dir(kage_core::thumbnails_dir().join("skins")) else { return };
     for path in entries.flatten().map(|e| e.path()) {
-        if path.extension().is_some_and(|e| e == "png") && !path.to_string_lossy().ends_with("-c.png") {
+        if path.extension().is_some_and(|e| e == "png") && !path.to_string_lossy().ends_with(PREVIEW_END) {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -587,8 +586,8 @@ fn backdrop_source(s: &State) -> Option<PathBuf> {
 
 fn kind_label(kind: MediaKind) -> &'static str {
     match kind {
-        MediaKind::Video => "VÍDEO",
-        MediaKind::Image => "IMAGEM",
+        MediaKind::Video => t("VÍDEO"),
+        MediaKind::Image => t("IMAGEM"),
         MediaKind::Gif => "GIF",
     }
 }
@@ -632,13 +631,13 @@ fn apply_directly(s: &mut State, id: &str) -> String {
             Some(m) => {
                 let all = devices(s);
                 s.config.put_on_screen(&all, &m.device, id);
-                format!("{title} no monitor {}", m.number)
+                tf("{} no monitor {}", &[&title, &m.number])
             }
-            None => "Nenhum monitor encontrado".into(),
+            None => t("Nenhum monitor encontrado").into(),
         },
         _ => {
             s.config.shared = Some(id.to_string());
-            format!("{title} em todos os monitores")
+            tf("{} em todos os monitores", &[&title])
         }
     }
 }
@@ -660,23 +659,27 @@ fn ask_where(ui: &App, s: &mut State, id: &str) {
 /// Passa a tela para os próximos do carrossel. Falso quando não há outro.
 fn next_in_carousel(s: &mut State) -> bool {
     let all = devices(s);
-    let seed = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
-    s.config.next_in_carousel(&all, seed, kage_core::unix_now(), |w| w.path.is_file())
+    s.config.next_in_carousel(&all, seed(), kage_core::unix_now(), |w| w.path.is_file())
+}
+
+/// Semente de sorteio, do relógio.
+fn seed() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
 }
 
 fn target_label(s: &State) -> String {
     let many = s.monitors.len() > 1;
     match s.config.arrangement {
         Arrangement::PerScreen if many && s.config.general.ask_monitor => {
-            "Clique num wallpaper para escolher em qual monitor ele fica.".into()
+            t("Clique num wallpaper para escolher em qual monitor ele fica.").into()
         }
         Arrangement::PerScreen if many => match s.monitors.get(s.selected) {
-            Some(m) => format!("Clique num wallpaper para aplicar no monitor {}.", m.number),
+            Some(m) => tf("Clique num wallpaper para aplicar no monitor {}.", &[&m.number]),
             None => String::new(),
         },
-        Arrangement::PerScreen => "Clique num wallpaper para aplicar.".into(),
-        Arrangement::Span => "O wallpaper atravessa todos os monitores.".into(),
-        Arrangement::Duplicate => "O mesmo wallpaper em todos os monitores.".into(),
+        Arrangement::PerScreen => t("Clique num wallpaper para aplicar.").into(),
+        Arrangement::Span => t("O wallpaper atravessa todos os monitores.").into(),
+        Arrangement::Duplicate => t("O mesmo wallpaper em todos os monitores.").into(),
     }
 }
 
@@ -733,33 +736,29 @@ fn active_count(config: &Config) -> usize {
 fn screens_label(s: &State, key: &str) -> String {
     instances(s, key)
         .iter()
-        .filter_map(|&i| skin_monitor(s, &s.config.skins.items[i]).map(|m| format!("Tela {}", m.number)))
+        .filter_map(|&i| skin_monitor(s, &s.config.skins.items[i]).map(|m| tf("Tela {}", &[&m.number])))
         .collect::<Vec<_>>()
         .join(" · ")
 }
 
 fn group_matches(s: &State, g: &SkinGroup) -> bool {
-    if s.config.is_hidden(&g.key) || !search::Query::new(&s.skin_search).matches(&format!("{} {}", g.name, g.suite)) {
-        return false;
-    }
-    match s.skin_filter {
-        0 => true,
-        1 => !instances(s, &g.key).is_empty(),
-        2 => s.config.is_favorite(&g.key),
-        n => suites(s).get((n - 3) as usize).is_some_and(|suite| *suite == g.suite),
-    }
-}
-
-fn suites(s: &State) -> Vec<String> {
-    let mut list: Vec<String> = s.groups.iter().map(|g| g.suite.clone()).collect();
-    list.dedup();
-    list
+    !s.config.is_hidden(&g.key)
+        && search::Query::new(&s.skin_search).matches(&g.searchable())
+        && s.skin_filter.matches(g, &s.config)
 }
 
 /// A tela da skin aberta nas configurações.
 fn current_instance(s: &State) -> Option<usize> {
     let key = s.skin_open.as_deref()?;
     instances(s, key).get(s.skin_instance).copied()
+}
+
+/// As skins do Kage nascem do tamanho certo para a tela; as de terceiros, no tamanho do arquivo. O
+/// Relógio já vem menor no arquivo quando a tela principal é pequena.
+fn new_skin_scale(s: &State, group: &SkinGroup, monitor: &monitors::Monitor) -> f32 {
+    let height = |m: &monitors::Monitor| m.rect.bottom - m.rect.top;
+    let small_clock = group.config == kage_skins::bundled::CLOCK_CONFIG && s.monitors.iter().any(|m| m.primary && height(m) < 1440);
+    if !group.is_bundled() || small_clock { 100.0 } else { SkinEntry::scale_for(height(monitor)) }
 }
 
 fn alpha_for_item(item: i32) -> u8 {
@@ -772,6 +771,7 @@ fn item_for_alpha(alpha: u8) -> i32 {
 
 fn refresh(ui: &App, s: &State) {
     let cfg = &s.config;
+    pictures::look_again();
     ui.set_dark(theme::is_dark(cfg.general.theme));
     ui.set_theme_choice(theme_index(cfg.general.theme));
 
@@ -782,15 +782,15 @@ fn refresh(ui: &App, s: &State) {
     let dynamic = used_ids(s).first().and_then(|id| cfg.wallpaper(id)).map(thumbnail).unwrap_or_default();
     let mut backdrops = vec![
         BackdropItem {
-            title: "Padrão".into(),
-            subtitle: "Cor lisa do tema".into(),
+            title: t("Padrão").into(),
+            subtitle: t("Cor lisa do tema").into(),
             thumb: Image::default(),
             has_thumb: false,
             removable: false,
         },
         BackdropItem {
-            title: "Dinâmico".into(),
-            subtitle: "Adaptar ao wallpaper da tela".into(),
+            title: t("Dinâmico").into(),
+            subtitle: t("Adaptar ao wallpaper da tela").into(),
             thumb: dynamic.0,
             has_thumb: dynamic.1,
             removable: false,
@@ -800,7 +800,7 @@ fn refresh(ui: &App, s: &State) {
         let (thumb, has_thumb) = image_or_empty(Some(small_path(path)));
         backdrops.push(BackdropItem {
             title: path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().into(),
-            subtitle: "Imagem escolhida".into(),
+            subtitle: t("Imagem escolhida").into(),
             thumb,
             has_thumb,
             removable: true,
@@ -816,7 +816,7 @@ fn refresh(ui: &App, s: &State) {
     // Biblioteca
     let used = used_ids(s);
     let search = search::Query::new(&s.search);
-    let items: Vec<WallpaperItem> = cfg
+    let items = cfg
         .library
         .iter()
         .filter(|w| kind_matches(s.filter, w.kind) && search.matches(&w.title))
@@ -824,12 +824,10 @@ fn refresh(ui: &App, s: &State) {
             id: w.id.clone().into(),
             title: w.title.clone().into(),
             kind: kind_label(w.kind).into(),
-            thumb: Image::default(),
-            has_thumb: false,
             in_use: used.contains(&w.id),
-        })
-        .collect();
-    ui.set_wallpapers(ModelRc::new(Library(items)));
+            ..Default::default()
+        });
+    ui.set_wallpapers(Gallery::model(Frame::Wallpaper, items.map(|item| (thumbnail_file(&item.id), item))));
     let count = |f: i32| cfg.library.iter().filter(|w| kind_matches(f, w.kind)).count() as i32;
     ui.set_filter(s.filter);
     ui.set_count_all(count(0));
@@ -864,14 +862,14 @@ fn refresh(ui: &App, s: &State) {
             let (thumb, has_thumb) = wallpaper.map(thumbnail).unwrap_or_default();
             MonitorItem {
                 number: m.number as i32,
-                label: format!("Monitor {}", m.number).into(),
+                label: tf("Monitor {}", &[&m.number]).into(),
                 x: m.rect.left as f32,
                 y: m.rect.top as f32,
                 w: (m.rect.right - m.rect.left) as f32,
                 h: (m.rect.bottom - m.rect.top) as f32,
                 primary: m.primary,
                 wallpaper_id: wallpaper.map(|w| w.id.clone()).unwrap_or_default().into(),
-                wallpaper_title: wallpaper.map(|w| w.title.clone()).unwrap_or_else(|| "Sem wallpaper".into()).into(),
+                wallpaper_title: wallpaper.map(|w| w.title.clone()).unwrap_or_else(|| t("Sem wallpaper").into()).into(),
                 thumb,
                 has_thumb,
                 marked: marked.iter().any(|d| d.eq_ignore_ascii_case(&m.device)),
@@ -879,7 +877,7 @@ fn refresh(ui: &App, s: &State) {
         })
         .collect();
     ui.set_monitors(ModelRc::new(VecModel::from(monitor_items)));
-    let labels: Vec<SharedString> = s.monitors.iter().map(|m| format!("Monitor {}", m.number).into()).collect();
+    let labels: Vec<SharedString> = s.monitors.iter().map(|m| tf("Monitor {}", &[&m.number]).into()).collect();
     ui.set_monitor_labels(ModelRc::new(VecModel::from(labels)));
     if !s.monitors.is_empty() {
         ui.set_map_x(left as f32);
@@ -909,9 +907,9 @@ fn refresh(ui: &App, s: &State) {
     ui.set_carousel_picked(cfg.library.iter().filter(|w| c.chosen.contains(&w.id)).count() as i32);
     let list = cfg.library.iter().map(|w| {
         let item = CarouselItem { title: w.title.clone().into(), picked: c.chosen.contains(&w.id), ..Default::default() };
-        (w.id.clone(), item)
+        (thumbnail_file(&w.id), item)
     });
-    ui.set_carousel_items(ModelRc::new(CarouselList(list.collect())));
+    ui.set_carousel_items(Gallery::model(Frame::Pick, list));
     refresh_adding(ui, s);
 
     // Desempenho
@@ -954,43 +952,31 @@ fn refresh_skins(ui: &App, s: &State) {
     ui.set_max_skins(MAX_ACTIVE_SKINS as i32);
 
     // Skins tiradas da lista não entram nos contadores nem nos cards.
-    let count = |f: &dyn Fn(&SkinGroup) -> bool| s.groups.iter().filter(|g| !cfg.is_hidden(&g.key) && f(g)).count() as i32;
+    let filters = skinlist::filters(&s.groups, cfg);
+    let count = |f: &Filter| s.groups.iter().filter(|g| !cfg.is_hidden(&g.key) && f.matches(g, cfg)).count() as i32;
     ui.set_hidden_skins(s.groups.iter().filter(|g| cfg.is_hidden(&g.key)).count() as i32);
-    let mut filters = vec![
-        NavCount { label: "Todas as skins".into(), count: count(&|_| true) },
-        NavCount { label: "Ligadas".into(), count: count(&|g| !instances(s, &g.key).is_empty()) },
-        NavCount { label: "Favoritas".into(), count: count(&|g| cfg.is_favorite(&g.key)) },
-    ];
-    for suite in suites(s) {
-        filters.push(NavCount { count: count(&|g| g.suite == suite), label: suite.into() });
-    }
-    ui.set_skin_filters(ModelRc::new(VecModel::from(filters)));
-    ui.set_skin_filter(s.skin_filter);
+    let rows: Vec<NavCount> = filters.iter().map(|f| NavCount { label: f.label().into(), count: count(f), icon: f.icon() }).collect();
+    ui.set_skin_filters(ModelRc::new(VecModel::from(rows)));
+    ui.set_skin_filter(filters.iter().position(|f| *f == s.skin_filter).unwrap_or(0) as i32);
 
-    let cards: Vec<SkinCard> = s
-        .groups
-        .iter()
-        .filter(|g| group_matches(s, g))
-        .map(|g| {
-            let (preview, has_preview) = image_or_empty(Some(skin_preview_path(&g.key)));
-            let screens = screens_label(s, &g.key);
-            SkinCard {
-                key: g.key.clone().into(),
-                name: g.name.clone().into(),
-                suite: g.suite.to_uppercase().into(),
-                preview,
-                has_preview,
-                active: !screens.is_empty(),
-                screens: screens.into(),
-                favorite: cfg.is_favorite(&g.key),
-            }
-        })
-        .collect();
-    ui.set_skin_cards(ModelRc::new(VecModel::from(cards)));
+    let cards = s.groups.iter().filter(|g| group_matches(s, g)).map(|g| {
+        let screens = screens_label(s, &g.key);
+        let card = SkinCard {
+            key: g.key.clone().into(),
+            name: g.name().into(),
+            suite: g.suite.to_uppercase().into(),
+            active: !screens.is_empty(),
+            screens: screens.into(),
+            favorite: cfg.is_favorite(&g.key),
+            ..Default::default()
+        };
+        (skin_preview_path(&g.key), card)
+    });
+    ui.set_skin_cards(Gallery::model(Frame::Skin, cards));
 
     // Skin aberta: diálogo das telas e configurações por tela
     let Some(group) = s.skin_open.as_deref().and_then(|k| s.groups.iter().find(|g| g.key == k)) else { return };
-    ui.set_skin_name(group.name.clone().into());
+    ui.set_skin_name(group.name().into());
     ui.set_skin_suite(group.suite.clone().into());
     let (preview, has_preview) = image_or_empty(Some(skin_preview_path(&group.key)));
     ui.set_skin_preview(preview);
@@ -998,7 +984,7 @@ fn refresh_skins(ui: &App, s: &State) {
     let list = instances(s, &group.key);
     let labels: Vec<SharedString> = list
         .iter()
-        .map(|&i| skin_monitor(s, &cfg.skins.items[i]).map_or("Tela".to_string(), |m| format!("Tela {}", m.number)).into())
+        .map(|&i| skin_monitor(s, &cfg.skins.items[i]).map_or(t("Tela").to_string(), |m| tf("Tela {}", &[&m.number])).into())
         .collect();
     ui.set_skin_instances(ModelRc::new(VecModel::from(labels)));
     let current = s.skin_instance.min(list.len().saturating_sub(1));
@@ -1013,6 +999,8 @@ fn refresh_skins(ui: &App, s: &State) {
         variants.iter().map(|v| v.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().into()).collect();
     ui.set_s_variants(ModelRc::new(VecModel::from(names)));
     ui.set_s_variant(variants.iter().position(|v| *v == entry.ini).unwrap_or(0) as i32);
+    ui.set_s_scale(entry.scale_factor() * 100.0);
+    ui.set_s_options(ModelRc::new(VecModel::from(skin_options(s, entry))));
     ui.set_s_alpha(item_for_alpha(entry.alpha));
     ui.set_s_layer(LAYERS.iter().position(|l| *l == entry.layer).unwrap_or(4) as i32);
     ui.set_s_hover(HOVERS.iter().position(|h| *h == entry.on_hover).unwrap_or(0) as i32);
@@ -1023,11 +1011,55 @@ fn refresh_skins(ui: &App, s: &State) {
     ui.set_s_save(entry.save_position);
 }
 
+/// As opções que a própria skin oferece (a cidade, a data), com o que o usuário já escolheu.
+fn skin_options(s: &State, entry: &SkinEntry) -> Vec<SkinChoice> {
+    let Ok(skin) = kage_skins::Skin::load_with(&entry.ini, &s.skins_path, kage_core::language().code(), &entry.vars) else {
+        return Vec::new();
+    };
+    let options = skin.options().into_iter().map(|o| {
+        let (kind, choices) = match o.kind {
+            OptionKind::Text | OptionKind::Date => (0, Vec::new()),
+            OptionKind::Choice(list) => (1, list),
+            OptionKind::Toggle => (2, Vec::new()),
+        };
+        let labels: Vec<SharedString> = choices.iter().map(|(label, _)| label.into()).collect();
+        SkinChoice {
+            name: o.name.into(),
+            label: o.label.into(),
+            help: o.help.into(),
+            kind,
+            picked: match kind {
+                1 => choices.iter().position(|(_, v)| *v == o.value).map_or(-1, |i| i as i32),
+                _ => i32::from(o.value == "1"),
+            },
+            value: o.value.into(),
+            labels: ModelRc::new(VecModel::from(labels)),
+        }
+    });
+    options.collect()
+}
+
 fn update_engine_status(ui: &App) {
     let running = engine::is_running();
     ui.set_engine_running(running);
-    let detail = if running { engine::memory_mb().map(|mb| format!("RAM {mb} MB")).unwrap_or_default() } else { String::new() };
-    ui.set_engine_detail(detail.into());
+    let usage = engine::usage().filter(|_| running);
+    let memory = usage.map(|u| format!("{} MB", u.memory_mb)).unwrap_or_default();
+    let cpu = usage.and_then(|u| u.cpu).map(percent).unwrap_or_default();
+    let detail = [("RAM", &memory), ("CPU", &cpu)].iter().filter(|(_, v)| !v.is_empty()).map(|(name, v)| format!("{name} {v}")).collect::<Vec<_>>();
+    ui.set_engine_detail(detail.join("  ·  ").into());
+    ui.set_engine_memory(memory.into());
+    ui.set_engine_cpu(cpu.into());
+}
+
+/// "0,3%". Abaixo de 10% vai com uma casa: tocando vídeo, o motor quase não passa de 1%.
+fn percent(share: f32) -> String {
+    let number = match share {
+        s if s < 0.05 => "0".to_string(),
+        s if s < 9.95 => format!("{s:.1}"),
+        s => format!("{s:.0}"),
+    };
+    let number = if kage_core::language() == Language::En { number } else { number.replace('.', ",") };
+    format!("{number}%")
 }
 
 fn show_toast(ui: &App, timer: &Timer, text: &str) {
@@ -1068,6 +1100,10 @@ fn save(s: &mut State) -> Result<(), String> {
         for entry in &mut s.config.skins.items {
             if let Some(d) = disk.skin(&entry.id) {
                 (entry.x, entry.y, entry.anchor, entry.monitor) = (d.x, d.y, d.anchor, d.monitor.clone());
+                // A nota e as tarefas são escritas na própria skin, e quem grava é o motor.
+                if s.known.skin(&entry.id).is_some_and(|k| k.vars == entry.vars) {
+                    entry.vars = d.vars.clone();
+                }
             }
         }
         keep_what_the_engine_put(&mut s.config, &s.known, &disk);
@@ -1076,6 +1112,13 @@ fn save(s: &mut State) -> Result<(), String> {
     s.known = s.config.clone();
     s.known_mtime = config_mtime();
     result
+}
+
+/// A letra acabou de ser apertada (segurar não conta).
+fn is_letter(event: &slint::winit_030::winit::event::WindowEvent, letter: &str) -> bool {
+    use slint::winit_030::winit::{event::WindowEvent, keyboard::Key};
+    let WindowEvent::KeyboardInput { event, .. } = event else { return false };
+    event.state.is_pressed() && !event.repeat && matches!(&event.logical_key, Key::Character(typed) if typed.eq_ignore_ascii_case(letter))
 }
 
 /// Conta à interface onde o mouse (ou o dedo) apertou.
@@ -1111,17 +1154,28 @@ fn show_place(ui: &App, monitors: &[monitors::Monitor]) {
     });
 }
 
-/// Guarda o tamanho e a posição da janela, se mudaram. Grava só isso, por cima do que está no disco.
+/// Guarda o tamanho e a posição da janela, se mudaram.
 fn remember_place(ui: &App, state: &Shared) {
     let before = state.borrow().config.window;
     let Some(place) = place::current(ui.window(), before) else { return };
-    if before == Some(place) {
-        return;
+    if before != Some(place) {
+        keep_look(&mut state.borrow_mut(), |c| c.window = Some(place));
     }
-    let mut s = state.borrow_mut();
-    s.config.window = Some(place);
+}
+
+/// Guarda como a barra da esquerda ficou, se mudou.
+fn remember_menu(ui: &App, state: &Shared) {
+    let menu = SideMenu { closed: ui.get_menu_closed(), width: ui.get_menu_width() };
+    if state.borrow().config.side_menu != menu {
+        keep_look(&mut state.borrow_mut(), |c| c.side_menu = menu);
+    }
+}
+
+/// Grava só isto, por cima do que está no disco: é da janela, e o motor não precisa reler nada.
+fn keep_look(s: &mut State, change: impl Fn(&mut Config)) {
+    change(&mut s.config);
     let up_to_date = config_mtime() == s.known_mtime;
-    let saved = Config::edit_file(&kage_core::config_path(), |c| c.window = Some(place));
+    let saved = Config::edit_file(&kage_core::config_path(), &change);
     // Se o motor gravou algo nesse meio-tempo, a data fica como estava e a janela relê o arquivo.
     if saved.is_ok() && up_to_date {
         s.known_mtime = config_mtime();
@@ -1134,7 +1188,7 @@ fn commit(ui: &App, state: &Shared, timer: &Timer, message: &str) {
     refresh(ui, &state.borrow());
     match result {
         Ok(()) => show_toast(ui, timer, message),
-        Err(e) => show_toast(ui, timer, &format!("Não salvou: {e}")),
+        Err(e) => show_toast(ui, timer, &tf("Não salvou: {}", &[&e])),
     }
 }
 
@@ -1144,91 +1198,107 @@ fn save_only(ui: &App, state: &Shared, timer: &Timer, message: &str) {
     refresh(ui, &state.borrow());
     match result {
         Ok(()) => show_toast(ui, timer, message),
-        Err(e) => show_toast(ui, timer, &format!("Não salvou: {e}")),
+        Err(e) => show_toast(ui, timer, &tf("Não salvou: {}", &[&e])),
     }
 }
 
-/// Roda tarefas do motor em segundo plano (miniaturas, prévias) e atualiza a tela a cada uma.
-fn spawn_jobs(ui: &App, jobs: Vec<Box<dyn FnOnce() -> bool + Send>>) {
-    if jobs.is_empty() {
-        return;
+/// Imagem que o motor faz em segundo plano: miniatura, prévia de skin ou fundo desfocado.
+struct Draft {
+    output: PathBuf,
+    /// Refeita quando este arquivo é mais novo que ela. Sem ele, só quando falta.
+    source: Option<PathBuf>,
+    make: Box<dyn FnOnce(&Path) -> bool + Send>,
+}
+
+impl Draft {
+    fn new(output: PathBuf, make: impl FnOnce(&Path) -> bool + Send + 'static) -> Self {
+        Self { output, source: None, make: Box::new(make) }
     }
-    let weak = ui.as_weak();
-    std::thread::spawn(move || {
-        for job in jobs {
-            if job() {
-                let weak = weak.clone();
+
+    fn is_needed(&self) -> bool {
+        let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        match (modified(&self.output), self.source.as_deref().and_then(modified)) {
+            (None, _) => true,
+            (Some(done), Some(source)) => done < source,
+            _ => false,
+        }
+    }
+}
+
+/// Quantas imagens o motor faz ao mesmo tempo.
+const DRAFTS_TOGETHER: usize = 2;
+
+/// Faz as que faltam, fora da linha da tela (até a conferência do que falta). Cada uma pronta entra
+/// no card dela na hora.
+fn spawn_drafts(ui: &App, drafts: Vec<Draft>) {
+    let lines = drafts.len().min(DRAFTS_TOGETHER);
+    let queue = Arc::new(Mutex::new(VecDeque::from(drafts)));
+    for _ in 0..lines {
+        let (queue, weak) = (queue.clone(), ui.as_weak());
+        std::thread::spawn(move || {
+            loop {
+                let Some(draft) = queue.lock().ok().and_then(|mut q| q.pop_front()) else { return };
+                if !draft.is_needed() || !(draft.make)(&draft.output) {
+                    continue;
+                }
+                let (weak, output) = (weak.clone(), draft.output);
                 let _ = slint::invoke_from_event_loop(move || {
+                    pictures::changed(&output);
                     if let Some(ui) = weak.upgrade() {
-                        ui.invoke_refresh_library();
+                        refresh_soon(&ui);
                     }
                 });
             }
+        });
+    }
+}
+
+/// Atualiza o resto da janela (diálogos, monitores) uma vez por leva, e não a cada imagem pronta.
+fn refresh_soon(ui: &App) {
+    thread_local! {
+        static PLANNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if PLANNED.replace(true) {
+        return;
+    }
+    let weak = ui.as_weak();
+    Timer::single_shot(Duration::from_millis(250), move || {
+        PLANNED.set(false);
+        if let Some(ui) = weak.upgrade() {
+            ui.invoke_refresh_library();
         }
     });
 }
 
-/// Gera as miniaturas que faltam (o motor faz o trabalho).
-fn spawn_thumbnails(ui: &App, s: &State) {
-    let jobs = s
-        .config
-        .library
-        .iter()
-        .filter(|w| thumbnail_path(&w.id).is_none())
-        .map(|w| {
-            let (input, output) = (w.path.clone(), kage_core::thumbnails_dir().join(format!("{}.jpg", w.id)));
-            Box::new(move || engine::make_thumbnail(&input, &output)) as Box<dyn FnOnce() -> bool + Send>
-        })
-        .collect();
-    spawn_jobs(ui, jobs);
+/// A miniatura de um wallpaper, se faltar.
+fn thumbnail_draft(w: &Wallpaper) -> Draft {
+    let input = w.path.clone();
+    Draft::new(thumbnail_file(&w.id), move |out| engine::make_thumbnail(&input, out))
 }
 
-/// A miniatura de um só, que acabou de entrar.
-fn spawn_thumbnail(ui: &App, w: &Wallpaper) {
-    if thumbnail_path(&w.id).is_none() {
-        let (input, output) = (w.path.clone(), kage_core::thumbnails_dir().join(format!("{}.jpg", w.id)));
-        spawn_jobs(ui, vec![Box::new(move || engine::make_thumbnail(&input, &output))]);
-    }
+/// Gera as miniaturas que faltam (o motor faz o trabalho).
+fn spawn_thumbnails(ui: &App, s: &State) {
+    spawn_drafts(ui, s.config.library.iter().map(thumbnail_draft).collect());
 }
 
 /// Prévia de cada skin, desenhada pelo motor; refeita quando o .ini muda.
 fn spawn_skin_previews(ui: &App, s: &State) {
-    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let jobs = s
-        .groups
-        .iter()
-        .filter(|g| {
-            let out = skin_preview_path(&g.key);
-            match (modified(&out), modified(&g.ini)) {
-                (Some(done), Some(source)) => done < source,
-                (None, _) => true,
-                _ => false,
-            }
-        })
-        .map(|g| {
-            let (ini, out) = (g.ini.clone(), skin_preview_path(&g.key));
-            Box::new(move || engine::render_skin(&ini, &out, None)) as Box<dyn FnOnce() -> bool + Send>
-        })
-        .collect();
-    spawn_jobs(ui, jobs);
+    let drafts = s.groups.iter().map(|g| {
+        let ini = g.ini.clone();
+        let draft = Draft::new(skin_preview_path(&g.key), move |out| engine::render_skin(&ini, out, None));
+        Draft { source: Some(g.ini.clone()), ..draft }
+    });
+    spawn_drafts(ui, drafts.collect());
 }
 
 /// Versão desfocada do fundo atual e miniaturas das imagens de fundo, se faltarem.
 fn spawn_backdrop(ui: &App, s: &State) {
-    let mut jobs: Vec<Box<dyn FnOnce() -> bool + Send>> = Vec::new();
-    if let Some(source) = backdrop_source(s) {
-        let out = blurred_path(&source);
-        if !out.is_file() {
-            jobs.push(Box::new(move || engine::make_blurred(&source, &out)));
-        }
-    }
-    for path in &s.config.general.backdrops {
-        let (input, out) = (path.clone(), small_path(path));
-        if !out.is_file() {
-            jobs.push(Box::new(move || engine::make_thumbnail(&input, &out)));
-        }
-    }
-    spawn_jobs(ui, jobs);
+    let blurred = backdrop_source(s).map(|source| Draft::new(blurred_path(&source), move |out| engine::make_blurred(&source, out)));
+    let small = s.config.general.backdrops.iter().map(|path| {
+        let input = path.clone();
+        Draft::new(small_path(path), move |out| engine::make_thumbnail(&input, out))
+    });
+    spawn_drafts(ui, blurred.into_iter().chain(small).collect());
 }
 
 /// Avisa a janela, de outra thread, que há resultado no canal dos arquivos.
@@ -1294,7 +1364,7 @@ fn files_dropped(ui: &App, state: &Shared, timer: &Timer) {
     if ui.get_add_kind() == 1 {
         match files.into_iter().find(|f| skinpack::is_pack(f) || f.is_dir()) {
             Some(pack) => open_pack(ui, state, pack),
-            None => show_toast(ui, timer, "Solte um pacote .rmskin, .zip ou uma pasta"),
+            None => show_toast(ui, timer, t("Solte um pacote .rmskin, .zip ou uma pasta")),
         }
         return;
     }
@@ -1337,11 +1407,11 @@ fn open_pack(ui: &App, state: &Shared, path: PathBuf) {
 
 /// Desenha a prévia de cada skin do pacote que está sendo conferido.
 fn spawn_pack_previews(ui: &App, pack: &skinpack::Pack) {
-    let jobs = pack.skins.iter().map(|skin| {
-        let (ini, out, root) = (skin.ini.clone(), skin.preview.clone(), pack.root.clone());
-        Box::new(move || engine::render_skin(&ini, &out, Some(&root))) as Box<dyn FnOnce() -> bool + Send>
+    let drafts = pack.skins.iter().map(|skin| {
+        let (ini, root) = (skin.ini.clone(), pack.root.clone());
+        Draft::new(skin.preview.clone(), move |out| engine::render_skin(&ini, out, Some(&root)))
     });
-    spawn_jobs(ui, jobs.collect());
+    spawn_drafts(ui, drafts.collect());
 }
 
 /// Miniaturas e skins do modal "Adicionar".
@@ -1372,7 +1442,7 @@ fn refresh_adding(ui: &App, s: &State) {
             .filter_map(|key| s.groups.iter().find(|g| g.key == *key))
             .map(|g| {
                 let (preview, has_preview) = image_or_empty(Some(skin_preview_path(&g.key)));
-                PackSkin { name: g.name.clone().into(), preview, has_preview, picked: false, warning: "".into() }
+                PackSkin { name: g.name().into(), preview, has_preview, picked: false, warning: "".into() }
             })
             .collect(),
     };
@@ -1384,7 +1454,7 @@ fn refresh_adding(ui: &App, s: &State) {
 fn add_paths(ui: &App, state: &Shared, timer: &Timer, mut files: Vec<PathBuf>) {
     files.retain(|f| kage_core::kind_of(f).is_some());
     if files.is_empty() {
-        show_toast(ui, timer, "Nenhum vídeo, imagem ou GIF para adicionar");
+        show_toast(ui, timer, t("Nenhum vídeo, imagem ou GIF para adicionar"));
         return;
     }
     if state.borrow().adding.running == 0 {
@@ -1418,8 +1488,8 @@ fn add_paths(ui: &App, state: &Shared, timer: &Timer, mut files: Vec<PathBuf>) {
 
 fn kind_name(kind: MediaKind) -> &'static str {
     match kind {
-        MediaKind::Video => "Vídeo",
-        MediaKind::Image => "Imagem",
+        MediaKind::Video => t("Vídeo"),
+        MediaKind::Image => t("Imagem"),
         MediaKind::Gif => "GIF",
     }
 }
@@ -1437,7 +1507,7 @@ fn leave_library(ui: &App, state: &Shared, timer: &Timer, id: &str, how: Leave) 
         (w, s.config.take_off_screens(id))
     };
     if was_on_screen {
-        commit(ui, state, timer, &format!("Tirando {} da tela…", wallpaper.title));
+        commit(ui, state, timer, &tf("Tirando {} da tela…", &[&wallpaper.title]));
         spawn_backdrop(ui, &state.borrow());
     }
     state.borrow().jobs.leave(&wallpaper, how, files_notifier(ui));
@@ -1467,17 +1537,17 @@ fn files_done(ui: &App, state: &Shared, timer: &Timer) {
                     }
                     // O arquivo já mudou de pasta: grava logo onde ele está.
                     if let Err(e) = save(&mut s) {
-                        show_toast(ui, timer, &format!("Não salvou: {e}"));
+                        show_toast(ui, timer, &tf("Não salvou: {}", &[&e]));
                     }
                     let wallpaper = s.config.library.iter().find(|w| w.path == path).cloned();
                     if let (Some(w), Some(mut item)) = (wallpaper, s.adding.rows.row_data(row)) {
                         (item.state, item.progress, item.name) = (2, 1.0, w.title.clone().into());
                         if stayed {
-                            item.note = "Em uso: ficou na pasta de origem".into();
+                            item.note = t("Em uso: ficou na pasta de origem").into();
                         }
                         s.adding.rows.set_row_data(row, item);
                         s.adding.ids[row] = Some(w.id.clone());
-                        spawn_thumbnail(ui, &w);
+                        spawn_drafts(ui, vec![thumbnail_draft(&w)]);
                     }
                 }
                 refresh(ui, &state.borrow());
@@ -1494,10 +1564,11 @@ fn files_done(ui: &App, state: &Shared, timer: &Timer) {
                 // Com o modal fechado, um aviso no canto conta que acabou.
                 if ui.get_dialog() != 1 {
                     let note = match kept {
-                        0 => "Clique num deles para aplicar.".to_string(),
-                        n => format!("{n} não pôde sair da pasta de origem e ficou nela."),
+                        0 => t("Clique num deles para aplicar.").to_string(),
+                        n => tf("{} não pôde sair da pasta de origem e ficou nela.", &[&n]),
                     };
-                    show_toast(ui, timer, &format!("{added} wallpaper(s) na biblioteca. {note}"));
+                    let entered = if added == 1 { t("1 wallpaper na biblioteca.").to_string() } else { tf("{} wallpapers na biblioteca.", &[&added]) };
+                    show_toast(ui, timer, &format!("{entered} {note}"));
                 }
             }
             Done::PackOpened(result) => {
@@ -1508,8 +1579,8 @@ fn files_done(ui: &App, state: &Shared, timer: &Timer) {
                 }
                 match result {
                     Ok(pack) => {
-                        let count = if pack.skins.len() == 1 { "1 skin".into() } else { format!("{} skins", pack.skins.len()) };
-                        let note = if pack.author.is_empty() { count } else { format!("{count} · por {}", pack.author) };
+                        let count = if pack.skins.len() == 1 { t("1 skin").into() } else { tf("{} skins", &[&pack.skins.len()]) };
+                        let note = if pack.author.is_empty() { count } else { tf("{} · por {}", &[&count, &pack.author]) };
                         ui.set_pack_name(pack.name.clone().into());
                         ui.set_pack_note(note.into());
                         spawn_pack_previews(ui, &pack);
@@ -1526,7 +1597,7 @@ fn files_done(ui: &App, state: &Shared, timer: &Timer) {
                     Ok(configs) => {
                         {
                             let mut s = state.borrow_mut();
-                            s.groups = skin_groups(kage_skins::rainmeter::installed(&s.skins_path));
+                            s.groups = skinlist::groups(kage_skins::rainmeter::installed(&s.skins_path));
                             let keys: Vec<String> = configs.iter().map(|c| skin_key(c)).collect();
                             for key in &keys {
                                 s.config.set_hidden(key, false);
@@ -1606,6 +1677,25 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
     handler!(on_refresh_library, |ui, state, timer| {
         refresh(&ui, &state.borrow());
     });
+    handler!(on_menu_changed, |ui, state, timer| {
+        remember_menu(&ui, &state);
+    });
+    // Arrastando a janela ou deslizando a barra, a largura muda a cada quadro: as fotos esperam parar.
+    let sized = Timer::default();
+    let first_size = Cell::new(true);
+    ui.on_cards_sized(move |width| {
+        if first_size.replace(false) {
+            pictures::set_card(width);
+        } else {
+            sized.start(TimerMode::SingleShot, CARDS_SETTLE, move || pictures::set_card(width));
+        }
+    });
+    handler!(on_library_at, |ui, state, timer, first: i32, count: i32| {
+        pictures::prepare(&ui.get_wallpapers(), first, count);
+    });
+    handler!(on_skins_at, |ui, state, timer, first: i32, count: i32| {
+        pictures::prepare(&ui.get_skin_cards(), first, count);
+    });
 
     // ---------- moldura própria ----------
 
@@ -1633,19 +1723,19 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             place::center(ui.window(), &monitors::enumerate());
             remember_place(&ui, &state);
         }
-        save_only(&ui, &state, &timer, if center { "O Kage abre no meio da tela" } else { "O Kage abre onde você deixar" });
+        save_only(&ui, &state, &timer, if center { t("O Kage abre no meio da tela") } else { t("O Kage abre onde você deixar") });
     });
 
     handler!(on_center_window, |ui, state, timer| {
         place::center(ui.window(), &monitors::enumerate());
         remember_place(&ui, &state);
-        show_toast(&ui, &timer, "Janela no meio da tela");
+        show_toast(&ui, &timer, t("Janela no meio da tela"));
     });
 
     handler!(on_reset_window, |ui, state, timer| {
         place::reset(ui.window(), (ui.get_default_width(), ui.get_default_height()), &monitors::enumerate());
         remember_place(&ui, &state);
-        show_toast(&ui, &timer, "Janela de volta ao padrão, no meio da tela");
+        show_toast(&ui, &timer, t("Janela de volta ao padrão, no meio da tela"));
     });
 
     handler!(on_resize_window, |ui, state, timer, edge: i32| {
@@ -1710,14 +1800,14 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
     });
 
     handler!(on_add_pack, |ui, state, timer| {
-        let file = rfd::FileDialog::new().set_title("Escolher pacote de skins").add_filter("Pacotes de skins", &["rmskin", "zip"]).pick_file();
+        let file = rfd::FileDialog::new().set_title(t("Escolher pacote de skins")).add_filter(t("Pacotes de skins"), &["rmskin", "zip"]).pick_file();
         if let Some(file) = file {
             open_pack(&ui, &state, file);
         }
     });
 
     handler!(on_add_pack_folder, |ui, state, timer| {
-        if let Some(folder) = rfd::FileDialog::new().set_title("Escolher a pasta da skin").pick_folder() {
+        if let Some(folder) = rfd::FileDialog::new().set_title(t("Escolher a pasta da skin")).pick_folder() {
             open_pack(&ui, &state, folder);
         }
     });
@@ -1758,8 +1848,8 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
                 next_in_carousel(&mut s);
             }
             match on {
-                true => format!("Carrossel ligado: troca a cada {}", carousel::TIMES[carousel::time_index(s.config.carousel.every_secs)].1),
-                false => "Carrossel desligado".to_string(),
+                true => tf("Carrossel ligado: troca a cada {}", &[&carousel::time_label(carousel::time_index(s.config.carousel.every_secs))]),
+                false => t("Carrossel desligado").to_string(),
             }
         };
         commit(&ui, &state, &timer, &message);
@@ -1805,7 +1895,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
 
     handler!(on_next_in_carousel, |ui, state, timer| {
         let changed = next_in_carousel(&mut state.borrow_mut());
-        commit(&ui, &state, &timer, if changed { "" } else { "Não há outro wallpaper para trocar" });
+        commit(&ui, &state, &timer, if changed { "" } else { t("Não há outro wallpaper para trocar") });
         spawn_backdrop(&ui, &state.borrow());
     });
 
@@ -1815,8 +1905,8 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         ui.set_tab(0);
         let s = state.borrow();
         let place = match (s.config.arrangement, s.monitors.get(s.selected)) {
-            (Arrangement::PerScreen, Some(m)) if s.monitors.len() > 1 => format!("Clique no wallpaper que vai para o monitor {}", m.number),
-            _ => "Clique no wallpaper que vai para a tela".into(),
+            (Arrangement::PerScreen, Some(m)) if s.monitors.len() > 1 => tf("Clique no wallpaper que vai para o monitor {}", &[&m.number]),
+            _ => t("Clique no wallpaper que vai para a tela").into(),
         };
         show_toast(&ui, &timer, &place);
     });
@@ -1827,11 +1917,11 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             match (s.config.arrangement, s.monitors.get(s.selected).cloned()) {
                 (Arrangement::PerScreen, Some(m)) => {
                     s.config.assign(&m.device, None);
-                    format!("Monitor {} sem wallpaper", m.number)
+                    tf("Monitor {} sem wallpaper", &[&m.number])
                 }
                 _ => {
                     s.config.clear_wallpapers();
-                    "Monitores sem wallpaper".to_string()
+                    t("Monitores sem wallpaper").to_string()
                 }
             }
         };
@@ -1846,7 +1936,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             s.config.put_on_screen(&all, &monitor.device, &id);
             s.config.carousel.changed_at = kage_core::unix_now();
             s.selected = index as usize;
-            format!("{} no monitor {}", title_of(&s, &id), monitor.number)
+            tf("{} no monitor {}", &[&title_of(&s, &id), &monitor.number])
         };
         ui.set_dialog(0);
         commit(&ui, &state, &timer, &message);
@@ -1860,7 +1950,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             s.config.arrangement = if mode == 1 { Arrangement::Span } else { Arrangement::Duplicate };
             s.config.shared = Some(id.clone());
             s.config.carousel.changed_at = kage_core::unix_now();
-            let how = if mode == 1 { "atravessando todos os monitores" } else { "em todos os monitores" };
+            let how = if mode == 1 { t("atravessando todos os monitores") } else { t("em todos os monitores") };
             format!("{} {how}", title_of(&s, &id))
         };
         ui.set_dialog(0);
@@ -1870,7 +1960,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
 
     handler!(on_set_ask_monitor, |ui, state, timer, ask: bool| {
         state.borrow_mut().config.general.ask_monitor = ask;
-        save_only(&ui, &state, &timer, if ask { "Vai perguntar o monitor" } else { "Aplica direto no último monitor" });
+        save_only(&ui, &state, &timer, if ask { t("Vai perguntar o monitor") } else { t("Aplica direto no último monitor") });
     });
 
     handler!(on_remove_wallpaper, |ui, state, timer, id: SharedString| {
@@ -1888,7 +1978,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
     handler!(on_reveal_wallpaper, |ui, state, timer, id: SharedString| {
         match state.borrow().config.wallpaper(&id).map(|w| w.path.clone()) {
             Some(path) if path.exists() => open_in_explorer(&path, true),
-            _ => show_toast(&ui, &timer, "O arquivo não está mais nesse lugar"),
+            _ => show_toast(&ui, &timer, t("O arquivo não está mais nesse lugar")),
         }
     });
 
@@ -1899,13 +1989,13 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         ui.set_about_title(w.title.clone().into());
         ui.set_about_kind(
             match w.kind {
-                MediaKind::Video => "Vídeo",
-                MediaKind::Image => "Imagem",
+                MediaKind::Video => t("Vídeo"),
+                MediaKind::Image => t("Imagem"),
                 MediaKind::Gif => "GIF",
             }
             .into(),
         );
-        let size = std::fs::metadata(&w.path).map(|m| size_label(m.len())).unwrap_or_else(|_| "arquivo não encontrado".into());
+        let size = std::fs::metadata(&w.path).map(|m| size_label(m.len())).unwrap_or_else(|_| t("arquivo não encontrado").into());
         ui.set_about_size(size.into());
         ui.set_about_path(w.path.display().to_string().into());
         ui.set_about_thumb(thumb);
@@ -1917,7 +2007,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         match state.borrow().config.wallpaper(&id).map(|w| w.path.clone()) {
             // Abre no programa padrão do Windows para esse tipo de arquivo.
             Some(path) if path.exists() => open_in_explorer(&path, false),
-            _ => show_toast(&ui, &timer, "O arquivo não está mais nesse lugar"),
+            _ => show_toast(&ui, &timer, t("O arquivo não está mais nesse lugar")),
         }
     });
 
@@ -1941,10 +2031,10 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             let Some(id) = s.menu_target.clone() else { return };
             let Some(w) = s.config.library.iter_mut().find(|w| w.id == id) else { return };
             let (slot, label) = match field.as_str() {
-                "speed" => (&mut w.look.speed, "Velocidade"),
-                "brightness" => (&mut w.look.brightness, "Brilho"),
-                "contrast" => (&mut w.look.contrast, "Contraste"),
-                _ => (&mut w.look.saturation, "Saturação"),
+                "speed" => (&mut w.look.speed, t("Velocidade")),
+                "brightness" => (&mut w.look.brightness, t("Brilho")),
+                "contrast" => (&mut w.look.contrast, t("Contraste")),
+                _ => (&mut w.look.saturation, t("Saturação")),
             };
             *slot = value;
             format!("{label}: {value}%")
@@ -1971,19 +2061,19 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         ui.set_look_brightness(look.brightness);
         ui.set_look_contrast(look.contrast);
         ui.set_look_saturation(look.saturation);
-        commit(&ui, &state, &timer, "Ajustes do wallpaper restaurados");
+        commit(&ui, &state, &timer, t("Ajustes do wallpaper restaurados"));
     });
 
     handler!(on_share_wallpaper, |ui, state, timer, id: SharedString| {
         let Some(path) = state.borrow().config.wallpaper(&id).map(|w| w.path.clone()) else { return };
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let Some(target) = rfd::FileDialog::new().set_title("Salvar uma cópia do wallpaper").set_file_name(&name).save_file()
+        let Some(target) = rfd::FileDialog::new().set_title(t("Salvar uma cópia do wallpaper")).set_file_name(&name).save_file()
         else {
             return;
         };
         match std::fs::copy(&path, &target) {
-            Ok(_) => show_toast(&ui, &timer, &format!("Cópia salva em {}", target.display())),
-            Err(e) => show_toast(&ui, &timer, &format!("Não copiou: {e}")),
+            Ok(_) => show_toast(&ui, &timer, &tf("Cópia salva em {}", &[&target.display()])),
+            Err(e) => show_toast(&ui, &timer, &tf("Não copiou: {}", &[&e])),
         }
     });
 
@@ -1997,7 +2087,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
     handler!(on_rename_wallpaper, |ui, state, timer, text: SharedString| {
         let title = text.trim().to_string();
         if title.is_empty() {
-            show_toast(&ui, &timer, "Digite um nome");
+            show_toast(&ui, &timer, t("Digite um nome"));
             return;
         }
         {
@@ -2007,13 +2097,13 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             w.title = title.clone();
         }
         ui.set_dialog(0);
-        save_only(&ui, &state, &timer, &format!("Agora se chama {title}"));
+        save_only(&ui, &state, &timer, &tf("Agora se chama {}", &[&title]));
     });
 
     handler!(on_add_files, |ui, state, timer| {
         let Some(files) = rfd::FileDialog::new()
-            .set_title("Adicionar wallpapers")
-            .add_filter("Vídeos, imagens e GIFs", kage_core::SUPPORTED_EXTENSIONS)
+            .set_title(t("Adicionar wallpapers"))
+            .add_filter(t("Vídeos, imagens e GIFs"), kage_core::SUPPORTED_EXTENSIONS)
             .pick_files()
         else {
             return;
@@ -2022,7 +2112,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
     });
 
     handler!(on_add_folder, |ui, state, timer| {
-        let Some(folder) = rfd::FileDialog::new().set_title("Escolher pasta de wallpapers").pick_folder() else { return };
+        let Some(folder) = rfd::FileDialog::new().set_title(t("Escolher pasta de wallpapers")).pick_folder() else { return };
         add_paths(&ui, &state, &timer, media_in(&folder));
     });
 
@@ -2068,12 +2158,20 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
                 && s.config.arrangement != Arrangement::PerScreen
                 && let Some(shared) = s.config.shared.clone()
             {
-                for device in devices(&s) {
-                    s.config.assign(&device, Some(&shared));
+                let all = devices(&s);
+                for device in &all {
+                    s.config.assign(device, Some(&shared));
+                }
+                // Com o carrossel ligado, separa já: iguais, trocariam juntos.
+                if s.config.carousel.enabled
+                    && let Some(keep) = s.monitors.get(s.selected).map(|m| m.device.clone())
+                {
+                    s.config.separate_screens(&all, &keep, seed(), |w| w.path.is_file());
+                    s.config.carousel.changed_at = kage_core::unix_now();
                 }
             }
             s.config.arrangement = arrangement;
-            ["Um wallpaper em cada monitor", "Um wallpaper atravessando todos", "O mesmo wallpaper em todos"][index.clamp(0, 2) as usize]
+            [t("Um wallpaper em cada monitor"), t("Um wallpaper atravessando todos"), t("O mesmo wallpaper em todos")][index.clamp(0, 2) as usize]
         };
         commit(&ui, &state, &timer, label);
     });
@@ -2084,7 +2182,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             2 => Fit::Stretch,
             _ => Fit::Fill,
         };
-        commit(&ui, &state, &timer, ["Ajuste: preencher", "Ajuste: ajustar", "Ajuste: esticar"][index.clamp(0, 2) as usize]);
+        commit(&ui, &state, &timer, [t("Ajuste: preencher"), t("Ajuste: ajustar"), t("Ajuste: esticar")][index.clamp(0, 2) as usize]);
     });
 
     // ---------- desempenho ----------
@@ -2102,19 +2200,19 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
                 _ => return,
             }
         }
-        commit(&ui, &state, &timer, "Regra salva");
+        commit(&ui, &state, &timer, t("Regra salva"));
     });
 
     handler!(on_set_release, |ui, state, timer, index: i32| {
         state.borrow_mut().config.performance.release_after_secs =
             RELEASE_CHOICES.get(index.max(0) as usize).copied().flatten();
-        commit(&ui, &state, &timer, "Liberação de memória salva");
+        commit(&ui, &state, &timer, t("Liberação de memória salva"));
     });
 
     handler!(on_add_app_rule, |ui, state, timer, exe: SharedString, action: i32| {
         let mut exe = exe.trim().to_ascii_lowercase();
         if exe.is_empty() {
-            show_toast(&ui, &timer, "Digite o nome do programa, como obs64.exe");
+            show_toast(&ui, &timer, t("Digite o nome do programa, como obs64.exe"));
             return;
         }
         if !exe.ends_with(".exe") {
@@ -2130,7 +2228,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             apps.retain(|a| a.exe != exe);
             apps.push(AppRule { exe: exe.clone(), action });
         }
-        commit(&ui, &state, &timer, &format!("Regra para {exe} salva"));
+        commit(&ui, &state, &timer, &tf("Regra para {} salva", &[&exe]));
     });
 
     handler!(on_remove_app_rule, |ui, state, timer, index: i32| {
@@ -2140,18 +2238,22 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
                 apps.remove(index as usize);
             }
         }
-        commit(&ui, &state, &timer, "Regra removida");
+        commit(&ui, &state, &timer, t("Regra removida"));
     });
 
     // ---------- skins ----------
 
     handler!(on_toggle_skins, |ui, state, timer, enabled: bool| {
         state.borrow_mut().config.skins.enabled = enabled;
-        commit(&ui, &state, &timer, if enabled { "Skins na tela" } else { "Skins escondidas" });
+        commit(&ui, &state, &timer, if enabled { t("Skins na tela") } else { t("Skins escondidas") });
     });
 
     handler!(on_set_skin_filter, |ui, state, timer, filter: i32| {
-        state.borrow_mut().skin_filter = filter;
+        {
+            let mut s = state.borrow_mut();
+            let rows = skinlist::filters(&s.groups, &s.config);
+            s.skin_filter = rows.get(filter.max(0) as usize).cloned().unwrap_or(Filter::All);
+        }
         refresh(&ui, &state.borrow());
     });
 
@@ -2170,7 +2272,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         let run = ui.get_viewed_run() + 1;
         ui.set_viewed_run(run);
         ui.set_viewed_skin(key);
-        ui.set_viewed_name(group.name.into());
+        ui.set_viewed_name(group.name().into());
         ui.set_viewed_state(0);
         let weak = ui.as_weak();
         let preview = engine::preview_skin(&group.ini, move |pixels| {
@@ -2224,14 +2326,15 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             match active_here {
                 Some(i) => {
                     s.config.skins.items[i].active = false;
-                    format!("{} desligada na tela {}", group.name, monitor.number)
+                    tf("{} desligada na tela {}", &[&group.name(), &monitor.number])
                 }
                 None if active_count(&s.config) >= MAX_ACTIVE_SKINS => {
                     drop(s);
-                    show_toast(&ui, &timer, &format!("Já há {MAX_ACTIVE_SKINS} skins ligadas: desligue uma para ligar outra"));
+                    show_toast(&ui, &timer, &tf("Já há {} skins ligadas: desligue uma para ligar outra", &[&MAX_ACTIVE_SKINS]));
                     return;
                 }
                 None => {
+                    let scale = new_skin_scale(&s, &group, &monitor);
                     // Volta com as opções que tinha nessa tela, se já esteve lá.
                     match s.config.skins.items.iter().position(|e| !e.active && on_this(&s, e)) {
                         Some(i) => s.config.skins.items[i].active = true,
@@ -2243,11 +2346,12 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
                             anchor: SkinAnchor::Centered,
                             monitor: Some(monitor.device.clone()),
                             height_percent: NEW_SKIN_HEIGHT,
+                            scale,
                             ..Default::default()
                         }),
                     }
                     s.config.skins.enabled = true;
-                    format!("{} ligada na tela {}", group.name, monitor.number)
+                    tf("{} ligada na tela {}", &[&group.name(), &monitor.number])
                 }
             }
         };
@@ -2276,54 +2380,99 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
                     {
                         (e.x, e.y) = ((r.left + 100) as f32, (r.top + 100) as f32);
                     }
-                    "Posição salva".to_string()
+                    t("Posição salva").to_string()
                 }
                 "variant" => {
                     let Some(v) = kage_skins::rainmeter::variants(&e.ini).get(value.max(0) as usize).cloned() else { return };
                     e.ini = v;
-                    "Variante trocada".to_string()
+                    t("Variante trocada").to_string()
                 }
                 "alpha" => {
                     e.alpha = alpha_for_item(value);
-                    "Transparência salva".to_string()
+                    t("Transparência salva").to_string()
                 }
                 "layer" => {
                     e.layer = LAYERS[value.clamp(0, 4) as usize];
-                    "Camada salva".to_string()
+                    t("Camada salva").to_string()
                 }
                 "hover" => {
                     e.on_hover = HOVERS[value.clamp(0, 3) as usize];
-                    "Salvo".to_string()
+                    t("Salvo").to_string()
                 }
                 "click" => {
                     e.click_through = value != 0;
-                    "Salvo".to_string()
+                    t("Salvo").to_string()
                 }
                 "drag" => {
                     e.draggable = value != 0;
-                    "Salvo".to_string()
+                    t("Salvo").to_string()
                 }
                 "keep" => {
                     e.keep_on_screen = value != 0;
-                    "Salvo".to_string()
+                    t("Salvo").to_string()
                 }
                 "snap" => {
                     e.snap_edges = value != 0;
-                    "Salvo".to_string()
+                    t("Salvo").to_string()
                 }
                 "save" => {
                     e.save_position = value != 0;
-                    "Salvo".to_string()
+                    t("Salvo").to_string()
                 }
                 "off" => {
                     e.active = false;
                     s.skin_instance = 0;
-                    "Skin desligada nesta tela".to_string()
+                    t("Skin desligada nesta tela").to_string()
                 }
                 _ => return,
             }
         };
         commit(&ui, &state, &timer, &message);
+    });
+
+    handler!(on_set_skin_scale, |ui, state, timer, percent: f32| {
+        let percent = (percent / 5.0).round() * 5.0;
+        {
+            let mut s = state.borrow_mut();
+            let Some(index) = current_instance(&s) else { return };
+            s.config.skins.items[index].scale = percent.clamp(kage_core::SKIN_SCALE.0, kage_core::SKIN_SCALE.1);
+        }
+        commit(&ui, &state, &timer, &tf("Skin no tamanho de {}%", &[&percent]));
+    });
+
+    // Uma escolha da própria skin. `text` vem dos campos de escrever; `picked`, das listas e chaves.
+    handler!(on_set_skin_choice, |ui, state, timer, name: SharedString, text: SharedString, picked: i32| {
+        let message = {
+            let mut s = state.borrow_mut();
+            let Some(index) = current_instance(&s) else { return };
+            let entry = s.config.skins.items[index].clone();
+            let Ok(skin) =
+                kage_skins::Skin::load_with(&entry.ini, &s.skins_path, kage_core::language().code(), &entry.vars)
+            else {
+                return;
+            };
+            let Some(option) = skin.options().into_iter().find(|o| o.name == name.as_str()) else { return };
+            let value = match option.kind {
+                OptionKind::Choice(list) => match list.into_iter().nth(picked.max(0) as usize) {
+                    Some((_, value)) => value,
+                    None => return,
+                },
+                OptionKind::Toggle => picked.to_string(),
+                OptionKind::Text => text.trim().to_string(),
+                OptionKind::Date => {
+                    let text = text.trim();
+                    if !text.is_empty() && kage_skins::DateTime::parse(text).is_none() {
+                        drop(s);
+                        show_toast(&ui, &timer, t("Não entendi a data. Use, por exemplo, 31/12/2027"));
+                        return;
+                    }
+                    text.to_string()
+                }
+            };
+            s.config.skins.items[index].vars.insert(option.name, value);
+            t("Salvo")
+        };
+        commit(&ui, &state, &timer, message);
     });
 
     handler!(on_set_skin_height, |ui, state, timer, percent: f32| {
@@ -2335,13 +2484,13 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             e.height_percent = percent;
             e.anchor = SkinAnchor::Centered;
         }
-        commit(&ui, &state, &timer, &format!("Skin a {percent}% da altura"));
+        commit(&ui, &state, &timer, &tf("Skin a {}% da altura", &[&percent]));
     });
 
     handler!(on_set_skin_xy, |ui, state, timer, x: SharedString, y: SharedString| {
         let parse = |v: &str| v.trim().replace(',', ".").parse::<f32>().ok();
         let (Some(x), Some(y)) = (parse(&x), parse(&y)) else {
-            show_toast(&ui, &timer, "Use números, como 984 e 300");
+            show_toast(&ui, &timer, t("Use números, como 984 e 300"));
             return;
         };
         {
@@ -2350,7 +2499,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             let e = &mut s.config.skins.items[index];
             (e.x, e.y, e.anchor) = (x, y, SkinAnchor::Free);
         }
-        commit(&ui, &state, &timer, "Posição salva");
+        commit(&ui, &state, &timer, t("Posição salva"));
     });
 
     handler!(on_skin_action, |ui, state, timer, key: SharedString, action: SharedString| {
@@ -2378,7 +2527,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
                     s.config.set_favorite(&key, favorite);
                     favorite
                 };
-                save_only(&ui, &state, &timer, if now { "Nos favoritos" } else { "Fora dos favoritos" });
+                save_only(&ui, &state, &timer, if now { t("Nos favoritos") } else { t("Fora dos favoritos") });
             }
             "off" => {
                 {
@@ -2387,7 +2536,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
                         e.active = false;
                     }
                 }
-                commit(&ui, &state, &timer, &format!("{} desligada em todas as telas", group.name));
+                commit(&ui, &state, &timer, &tf("{} desligada em todas as telas", &[&group.name()]));
             }
             "hide" => {
                 {
@@ -2398,7 +2547,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
                     }
                 }
                 ui.set_skin_detail_open(false);
-                commit(&ui, &state, &timer, &format!("{} saiu da lista (os arquivos continuam na pasta)", group.name));
+                commit(&ui, &state, &timer, &tf("{} saiu da lista (os arquivos continuam na pasta)", &[&group.name()]));
             }
             _ => {}
         }
@@ -2411,10 +2560,19 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             s.config.skins.hidden.clear();
             count
         };
-        save_only(&ui, &state, &timer, &format!("{count} skin(s) de volta à lista"));
+        save_only(&ui, &state, &timer, &if count == 1 { t("1 skin de volta à lista").to_string() } else { tf("{} skins de volta à lista", &[&count]) });
     });
 
     // ---------- geral e sistema ----------
+
+    handler!(on_set_language, |ui, state, timer, index: i32| {
+        let language = Language::from_index(index.max(0) as usize);
+        state.borrow_mut().config.general.language = language;
+        speak(&ui, language);
+        // O motor relê a configuração e troca as skins, o menu da bandeja e os avisos.
+        commit(&ui, &state, &timer, t("Kage em português"));
+        spawn_skin_previews(&ui, &state.borrow());
+    });
 
     handler!(on_set_theme, |ui, state, timer, index: i32| {
         state.borrow_mut().config.general.theme = match index {
@@ -2422,7 +2580,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             2 => ThemeChoice::Dark,
             _ => ThemeChoice::System,
         };
-        save_only(&ui, &state, &timer, ["Tema do sistema", "Tema claro", "Tema escuro"][index.clamp(0, 2) as usize]);
+        save_only(&ui, &state, &timer, [t("Tema do sistema"), t("Tema claro"), t("Tema escuro")][index.clamp(0, 2) as usize]);
     });
 
     handler!(on_set_backdrop, |ui, state, timer, index: i32| {
@@ -2437,14 +2595,14 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
                 },
             };
         }
-        save_only(&ui, &state, &timer, "Fundo da janela salvo");
+        save_only(&ui, &state, &timer, t("Fundo da janela salvo"));
         spawn_backdrop(&ui, &state.borrow());
     });
 
     handler!(on_add_backdrop, |ui, state, timer| {
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Imagem de fundo do Kage")
-            .add_filter("Imagens", &["png", "jpg", "jpeg", "bmp", "webp", "gif"])
+            .set_title(t("Imagem de fundo do Kage"))
+            .add_filter(t("Imagens"), &["png", "jpg", "jpeg", "bmp", "webp", "gif"])
             .pick_file()
         else {
             return;
@@ -2455,7 +2613,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             general.backdrops.push(path.clone());
             general.backdrop = Backdrop::Image(path);
         }
-        save_only(&ui, &state, &timer, "Imagem de fundo escolhida");
+        save_only(&ui, &state, &timer, t("Imagem de fundo escolhida"));
         spawn_backdrop(&ui, &state.borrow());
     });
 
@@ -2471,14 +2629,14 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
                 general.backdrop = Backdrop::Default;
             }
         }
-        save_only(&ui, &state, &timer, "Imagem tirada da lista");
+        save_only(&ui, &state, &timer, t("Imagem tirada da lista"));
     });
 
     handler!(on_set_start_with_windows, |ui, state, timer, enabled: bool| {
         match startup::set(enabled, &engine::exe_path()) {
             Ok(()) => {
                 state.borrow_mut().config.general.start_with_windows = enabled;
-                save_only(&ui, &state, &timer, if enabled { "O Kage vai abrir com o Windows" } else { "O Kage não abre mais com o Windows" });
+                save_only(&ui, &state, &timer, if enabled { t("O Kage vai abrir com o Windows") } else { t("O Kage não abre mais com o Windows") });
             }
             Err(e) => show_toast(&ui, &timer, &e),
         }
@@ -2487,14 +2645,14 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
 
     handler!(on_start_engine, |ui, state, timer| {
         match engine::start() {
-            Ok(()) => show_toast(&ui, &timer, "Motor iniciado"),
+            Ok(()) => show_toast(&ui, &timer, t("Motor iniciado")),
             Err(e) => show_toast(&ui, &timer, &e),
         }
     });
 
     handler!(on_stop_engine, |ui, state, timer| {
         engine::stop();
-        show_toast(&ui, &timer, "Motor parado");
+        show_toast(&ui, &timer, t("Motor parado"));
     });
 
     handler!(on_open_data_folder, |ui, state, timer| {
@@ -2508,7 +2666,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         if log.is_file() {
             let _ = std::process::Command::new("notepad").arg(log).spawn();
         } else {
-            show_toast(&ui, &timer, "O motor ainda não registrou nada");
+            show_toast(&ui, &timer, t("O motor ainda não registrou nada"));
         }
     });
 }
@@ -2544,9 +2702,9 @@ fn release_notes_model() -> ModelRc<ReleaseNote> {
         .iter()
         .map(|n| ReleaseNote {
             version: n.version.into(),
-            date: n.date.into(),
-            title: n.title.into(),
-            items: ModelRc::new(VecModel::from(n.items.iter().map(|i| SharedString::from(*i)).collect::<Vec<_>>())),
+            date: t(n.date).into(),
+            title: t(n.title).into(),
+            items: ModelRc::new(VecModel::from(n.items.iter().map(|i| SharedString::from(t(i))).collect::<Vec<_>>())),
         })
         .collect();
     ModelRc::new(VecModel::from(notes))
@@ -2596,7 +2754,7 @@ fn start_update_check(ui: &App, state: &Shared, interactive: bool) {
                     show_changes(&ui, update::highlights(update::note_items(&notes)));
                     ui.set_update_notes(notes.into());
                     ui.set_update_detail(
-                        format!("Você tem a {current}. A troca leva poucos segundos e mantém wallpapers, skins e configurações.").into(),
+                        tf("Você tem a {}. A troca leva poucos segundos e mantém wallpapers, skins e configurações.", &[&current]).into(),
                     );
                     if !interactive && general.may_announce(&release.version, kage_core::unix_now()) {
                         ui.set_update_card(1);
@@ -2608,11 +2766,11 @@ fn start_update_check(ui: &App, state: &Shared, interactive: bool) {
                 }
                 Ok(_) => {
                     ui.set_update_state(2);
-                    ui.set_update_detail(format!("Você tem a versão {current}, a mais recente. Procurado às {now}.").into());
+                    ui.set_update_detail(tf("Você tem a versão {}, a mais recente. Procurado às {}.", &[&current, &now]).into());
                 }
                 Err(e) if interactive => {
                     ui.set_update_state(6);
-                    ui.set_update_detail(format!("Não deu para procurar: {e}.").into());
+                    ui.set_update_detail(tf("Não deu para procurar: {}.", &[&e]).into());
                 }
                 Err(_) => {
                     ui.set_update_state(before);
@@ -2632,15 +2790,15 @@ fn start_update_install(ui: &App) {
         ui.set_update_detail(text.into());
     };
     let Some(dir) = update::install_dir() else {
-        return failed(ui, "Não achou a pasta do Kage.".into());
+        return failed(ui, t("Não achou a pasta do Kage.").into());
     };
     if update::is_dev_build(&dir) {
-        return failed(ui, "Esta cópia foi compilada do código (pasta target): atualize pelo código-fonte.".into());
+        return failed(ui, t("Esta cópia foi compilada do código (pasta target): atualize pelo código-fonte.").into());
     }
     ui.set_update_state(4);
     ui.set_update_progress(0.0);
-    ui.set_update_step("Baixando…".into());
-    ui.set_update_detail("Baixando do GitHub e conferindo cada arquivo.".into());
+    ui.set_update_step(t("Baixando…").into());
+    ui.set_update_detail(t("Baixando do GitHub e conferindo cada arquivo.").into());
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         // Só repassa à janela quando o número inteiro da porcentagem muda.
@@ -2657,7 +2815,7 @@ fn start_update_install(ui: &App) {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
                         ui.set_update_progress(fraction);
-                        ui.set_update_step(format!("Baixando · {percent}%").into());
+                        ui.set_update_step(tf("Baixando · {}%", &[&percent]).into());
                     }
                 });
             }
@@ -2673,12 +2831,12 @@ fn start_update_install(ui: &App) {
             });
         };
         let installed = update::download(&release, &dir, progress).and_then(|files| {
-            tell(5, "Instalando…", "Conferindo se a versão nova abre neste PC.".into());
+            tell(5, t("Instalando…"), t("Conferindo se a versão nova abre neste PC.").into());
             update::install(&dir, &files, update::check)
         });
         match installed {
             Ok(()) => {
-                tell(5, "Pronto, reabrindo…", "O Kage fecha e já volta na versão nova.".into());
+                tell(5, t("Pronto, reabrindo…"), t("O Kage fecha e já volta na versão nova.").into());
                 engine::restart();
                 std::thread::sleep(TIME_TO_READ);
                 let _ = slint::invoke_from_event_loop(move || {
@@ -2687,7 +2845,7 @@ fn start_update_install(ui: &App) {
                     }
                 });
             }
-            Err(e) => tell(6, "", format!("{}. O Kage continua na versão {current}.", capitalized(&e))),
+            Err(e) => tell(6, "", tf("{}. O Kage continua na versão {}.", &[&capitalized(&e), &current])),
         }
     });
 }
@@ -2712,7 +2870,7 @@ fn reopen_updated(ui: &App, dir: &Path) {
         }
         Err(e) => {
             ui.set_update_state(6);
-            ui.set_update_detail(format!("A versão nova está instalada, mas não reabriu ({e}). Feche o Kage e abra de novo.").into());
+            ui.set_update_detail(tf("A versão nova está instalada, mas não reabriu ({}). Feche o Kage e abra de novo.", &[&e]).into());
         }
     }
 }
@@ -2752,7 +2910,7 @@ fn run_ui_command(ui: &App, state: &Shared, timer: &Rc<Timer>, command: kage_cor
                 .filter(|id| state.borrow().config.wallpaper(id).is_some());
             match on_screen {
                 Some(id) => ui.invoke_customize_wallpaper(id.into()),
-                None => show_toast(ui, timer, "Nenhum wallpaper na tela para customizar"),
+                None => show_toast(ui, timer, t("Nenhum wallpaper na tela para customizar")),
             }
         }
         UiCommand::News => ui.set_dialog(11),
@@ -2767,7 +2925,7 @@ fn wire_updates(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         ui.on_set_tray_icon(move |enabled| {
             let Some(ui) = weak.upgrade() else { return };
             state.borrow_mut().config.general.tray_icon = enabled;
-            commit(&ui, &state, &timer, if enabled { "Ícone na bandeja do sistema" } else { "Ícone fora da bandeja; o Kage continua rodando" });
+            commit(&ui, &state, &timer, if enabled { t("Ícone na bandeja do sistema") } else { t("Ícone fora da bandeja; o Kage continua rodando") });
         });
     }
     {
@@ -2803,7 +2961,7 @@ fn wire_updates(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         ui.on_set_check_updates(move |enabled| {
             let Some(ui) = weak.upgrade() else { return };
             state.borrow_mut().config.general.check_updates = enabled;
-            save_only(&ui, &state, &timer, if enabled { "O Kage vai procurar versão nova ao abrir" } else { "O Kage não procura mais versão nova sozinho" });
+            save_only(&ui, &state, &timer, if enabled { t("O Kage vai procurar versão nova ao abrir") } else { t("O Kage não procura mais versão nova sozinho") });
         });
     }
     ui.on_open_releases(|| {
@@ -2814,6 +2972,15 @@ fn wire_updates(ui: &App, state: &Shared, timer: &Rc<Timer>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_shares_keep_one_decimal() {
+        let dot = if kage_core::language() == Language::En { "." } else { "," };
+        assert_eq!(percent(0.01), "0%");
+        assert_eq!(percent(0.34), format!("0{dot}3%"));
+        assert_eq!(percent(9.96), "10%");
+        assert_eq!(percent(12.4), "12%");
+    }
 
     #[test]
     fn image_cache_drops_the_least_used() {

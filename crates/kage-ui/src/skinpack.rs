@@ -7,6 +7,7 @@
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use kage_core::{t, tf};
 use kage_skins::{ini, rainmeter};
 
 /// Extraído, um pacote de skins comum tem alguns MB; passou disto, há algo errado com ele.
@@ -28,14 +29,14 @@ impl Support {
     pub fn label(self) -> &'static str {
         match self {
             Self::Full => "",
-            Self::Partial => "Parte não funciona",
-            Self::Doubtful => "Pode não funcionar",
+            Self::Partial => t("Parte não funciona"),
+            Self::Doubtful => t("Pode não funcionar"),
         }
     }
 }
 
 pub struct PackSkin {
-    /// `illustro\Clock`.
+    /// `Painel\Clock`.
     pub config: String,
     pub ini: PathBuf,
     /// Se usa algo que o Kage não sabe rodar.
@@ -77,11 +78,11 @@ fn open_in(path: &Path, skins_path: &Path, work: &Path) -> Result<Pack, String> 
     // Sobras de um pacote que ficou aberto quando o Kage fechou.
     let _ = std::fs::remove_dir_all(work);
     let temp = work.join(format!("{:x}", kage_core::unix_now()));
-    let stem = path.file_stem().map(|s| s.to_string_lossy().trim().to_string()).filter(|s| !s.is_empty()).ok_or("nome inválido")?;
+    let stem = path.file_stem().map(|s| s.to_string_lossy().trim().to_string()).filter(|s| !s.is_empty()).ok_or(t("nome inválido"))?;
     let mut pack = Pack { name: stem.clone(), author: String::new(), skins: Vec::new(), root: PathBuf::new(), suites: Vec::new(), temp };
     let content = if path.is_dir() {
         if path.starts_with(skins_path) {
-            return Err("Essa pasta já está entre as skins do Kage".into());
+            return Err(t("Essa pasta já está entre as skins do Kage").into());
         }
         path.to_path_buf()
     } else {
@@ -89,7 +90,7 @@ fn open_in(path: &Path, skins_path: &Path, work: &Path) -> Result<Pack, String> 
         extract(path, &content)?;
         content
     };
-    let (root, suites) = locate(&content, 0).ok_or("Não há nenhuma skin aí dentro")?;
+    let (root, suites) = locate(&content, 0).ok_or(t("Não há nenhuma skin aí dentro"))?;
     if let Some(about) = child(&content, "RMSKIN.ini") {
         let get = |key: &str| read_ini(&about).iter().find(|s| s.name.eq_ignore_ascii_case("rmskin")).and_then(|s| s.get(key).map(str::to_string));
         pack.name = get("Name").filter(|n| !n.trim().is_empty()).unwrap_or(pack.name.clone());
@@ -120,7 +121,7 @@ fn open_in(path: &Path, skins_path: &Path, work: &Path) -> Result<Pack, String> 
         }
     }
     if pack.skins.is_empty() {
-        return Err("Não há nenhuma skin aí dentro".into());
+        return Err(t("Não há nenhuma skin aí dentro").into());
     }
     // Um pacote inteiro duvidoso: melhor deixar a pessoa escolher do que não marcar nada.
     if pack.skins.iter().all(|s| !s.picked) {
@@ -149,10 +150,10 @@ impl Pack {
                 if folders.iter().find(|(f, _)| file.starts_with(f)).is_some_and(|(_, picked)| !picked) || is_program(&file) {
                     continue;
                 }
-                let relative = Path::new(suite.file_name().ok_or("pacote sem nome")?)
+                let relative = Path::new(suite.file_name().ok_or(t("pacote sem nome"))?)
                     .join(file.strip_prefix(suite).map_err(|e| e.to_string())?);
                 put(&file, &skins_path.join(&relative), &backup.join(&relative))
-                    .map_err(|e| format!("Não copiou {}: {e}", relative.display()))?;
+                    .map_err(|e| tf("Não copiou {}: {}", &[&relative.display(), &e]))?;
             }
         }
         Ok(self.skins.iter().filter(|s| s.picked).map(|s| s.config.clone()).collect())
@@ -193,16 +194,16 @@ fn locate(dir: &Path, depth: usize) -> Option<(PathBuf, Vec<PathBuf>)> {
 }
 
 fn extract(file: &Path, into: &Path) -> Result<(), String> {
-    let mut source = std::fs::File::open(file).map_err(|e| format!("Não abriu o pacote: {e}"))?;
+    let mut source = std::fs::File::open(file).map_err(|e| tf("Não abriu o pacote: {}", &[&e]))?;
     let length = zip_length(&mut source).map_err(|e| e.to_string())?;
-    let damaged = |_| "O pacote está estragado ou não é um .zip nem um .rmskin".to_string();
+    let damaged = |_| t("O pacote está estragado ou não é um .zip nem um .rmskin").to_string();
     let mut archive = zip::ZipArchive::new(Window { source, length, at: 0 }).map_err(damaged)?;
     if archive.len() > MAX_FILES {
-        return Err("O pacote tem arquivos demais".into());
+        return Err(t("O pacote tem arquivos demais").into());
     }
     let mut left = MAX_BYTES;
     for i in 0..archive.len() {
-        let entry = archive.by_index(i).map_err(|e| format!("Não leu o pacote: {e}"))?;
+        let entry = archive.by_index(i).map_err(|e| tf("Não leu o pacote: {}", &[&e]))?;
         // `enclosed_name` recusa caminho absoluto e `..`: nada é gravado fora da pasta temporária.
         let Some(name) = entry.enclosed_name() else { continue };
         if !entry.is_file() || is_program(&name) {
@@ -212,8 +213,8 @@ fn extract(file: &Path, into: &Path) -> Result<(), String> {
         std::fs::create_dir_all(target.parent().unwrap_or(into)).map_err(|e| e.to_string())?;
         let mut out = std::fs::File::create(&target).map_err(|e| e.to_string())?;
         // O tamanho escrito no pacote pode mentir: conta o que sai de fato.
-        let written = io::copy(&mut entry.take(left + 1), &mut out).map_err(|e| format!("Não leu o pacote: {e}"))?;
-        left = left.checked_sub(written).ok_or("O pacote é grande demais")?;
+        let written = io::copy(&mut entry.take(left + 1), &mut out).map_err(|e| tf("Não leu o pacote: {}", &[&e]))?;
+        left = left.checked_sub(written).ok_or(t("O pacote é grande demais"))?;
     }
     Ok(())
 }
@@ -269,7 +270,7 @@ fn walk(dir: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
             files.push(entry.path());
         }
         if files.len() > MAX_FILES {
-            return Err(io::Error::other("arquivos demais"));
+            return Err(io::Error::other(t("arquivos demais")));
         }
     }
     Ok(())
@@ -337,8 +338,8 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    const CLOCK: &str = "[Rainmeter]\nUpdate=1000\n[Metadata]\nAuthor=poiru\n[MeasureTime]\nMeasure=Time\n[MeterTime]\nMeter=String\nMeasureName=MeasureTime\n";
-    const SEARCH: &str = "[MeasureInput]\nMeasure=Plugin\nPlugin=InputText\n[MeterA]\nMeter=String\nText=Buscar\n";
+    const CLOCK: &str = "[Rainmeter]\nUpdate=1000\n[Metadata]\nAuthor=Fulano\n[MeasureTime]\nMeasure=Time\n[MeterTime]\nMeter=String\nMeasureName=MeasureTime\n";
+    const SEARCH: &str = "[MeasureInput]\nMeasure=Plugin\nPlugin=AudioLevel\n[MeterA]\nMeter=String\nText=Buscar\n";
 
     const NETWORK: &str = "[MeasureIP]\nMeasure=WebParser\n[MeasureNetIn]\nMeasure=NetIn\n[MeterA]\nMeter=String\nMeasureName=MeasureNetIn\n";
 
@@ -390,36 +391,36 @@ mod tests {
     fn rmskin_is_checked_and_only_the_chosen_go_in() {
         let s = Sandbox::new("rmskin");
         let file = s.zip(
-            "illustro.rmskin",
+            "Painel.rmskin",
             &[
-                ("RMSKIN.ini", "[rmskin]\nName=illustro\nAuthor=poiru\n"),
-                ("Skins/illustro/Clock/Clock.ini", CLOCK),
-                ("Skins/illustro/Google/Google.ini", SEARCH),
-                ("Skins/illustro/Google/images/logo.png", "png"),
-                ("Skins/illustro/Network/Network.ini", NETWORK),
-                ("Skins/illustro/@Resources/fundo.png", "png"),
-                ("Skins/illustro/Clock/ajuda.exe", "programa"),
-                ("Plugins/64bit/InputText.dll", "plugin"),
+                ("RMSKIN.ini", "[rmskin]\nName=Painel\nAuthor=Fulano\n"),
+                ("Skins/Painel/Clock/Clock.ini", CLOCK),
+                ("Skins/Painel/Google/Google.ini", SEARCH),
+                ("Skins/Painel/Google/images/logo.png", "png"),
+                ("Skins/Painel/Network/Network.ini", NETWORK),
+                ("Skins/Painel/@Resources/fundo.png", "png"),
+                ("Skins/Painel/Clock/ajuda.exe", "programa"),
+                ("Plugins/64bit/AudioLevel.dll", "plugin"),
             ],
             true,
         );
         let pack = s.open(&file).unwrap();
-        assert_eq!((pack.name.as_str(), pack.author.as_str()), ("illustro", "poiru"));
+        assert_eq!((pack.name.as_str(), pack.author.as_str()), ("Painel", "Fulano"));
         let seen: Vec<_> = pack.skins.iter().map(|k| (k.config.as_str(), k.name(), k.support, k.picked)).collect();
         assert_eq!(
             seen,
             [
-                ("illustro\\Clock", "Clock", Support::Full, true),
-                ("illustro\\Google", "Google", Support::Doubtful, false),
-                ("illustro\\Network", "Network", Support::Partial, true)
+                ("Painel\\Clock", "Clock", Support::Full, true),
+                ("Painel\\Google", "Google", Support::Doubtful, false),
+                ("Painel\\Network", "Network", Support::Partial, true)
             ]
         );
         let skins = s.0.join("Skins");
-        assert_eq!(pack.install(&skins).unwrap(), ["illustro\\Clock", "illustro\\Network"]);
-        assert_eq!(s.installed(), ["illustro\\Clock", "illustro\\Network"]);
-        assert!(skins.join("illustro/@Resources/fundo.png").is_file(), "o que as skins usam vai junto");
-        assert!(!skins.join("illustro/Google").exists(), "a que ficou de fora não vai");
-        assert!(!skins.join("illustro/Clock/ajuda.exe").exists(), "programa nunca entra");
+        assert_eq!(pack.install(&skins).unwrap(), ["Painel\\Clock", "Painel\\Network"]);
+        assert_eq!(s.installed(), ["Painel\\Clock", "Painel\\Network"]);
+        assert!(skins.join("Painel/@Resources/fundo.png").is_file(), "o que as skins usam vai junto");
+        assert!(!skins.join("Painel/Google").exists(), "a que ficou de fora não vai");
+        assert!(!skins.join("Painel/Clock/ajuda.exe").exists(), "programa nunca entra");
         let temp = pack.temp.clone();
         drop(pack);
         assert!(!temp.exists(), "a pasta temporária é apagada");

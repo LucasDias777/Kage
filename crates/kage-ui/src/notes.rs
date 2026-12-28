@@ -1,5 +1,6 @@
 //! Notas de cada versão, mostradas em "Novidades". Ficam dentro do .exe para abrir sem internet.
-//! Ao lançar uma versão, acrescente a dela no topo e use o mesmo texto na release do GitHub.
+//! Ao lançar uma versão, acrescente a dela no topo e use o mesmo texto na release do GitHub. A tradução
+//! vai em `kage-text/src/notes.rs`.
 
 pub struct Note {
     pub version: &'static str,
@@ -9,6 +10,22 @@ pub struct Note {
 }
 
 pub const NOTES: &[Note] = &[
+    Note {
+        version: "0.7.0",
+        date: "28 de dezembro de 2026",
+        title: "30 skins do Kage e três idiomas",
+        items: &[
+            "29 skins novas, desenhadas para o Kage, que com o Relógio somam 30: hora e data, computador, música e som, e dia a dia. Tem clima, calendário, fusos, contagem, bateria, o que está tocando, notas, tarefas, atalhos e muito mais, separadas por assunto na aba Skins.",
+            "Cada skin tem o tamanho, de 50% a 250%, e as próprias opções em Configurar a skin: a cidade do clima, as cidades dos fusos, a data da contagem, os minutos do foco.",
+            "Português, inglês e espanhol, em Configurações › Geral. A troca vale na hora para a janela, a bandeja, os avisos e as skins do Kage.",
+            "Agora ficam ligadas até 5 skins ao mesmo tempo, em vez de 3.",
+            "Janela bem mais leve com muita coisa dentro: com mil wallpapers, ela abre em menos de 1 segundo, a rolagem não trava mais e a memória cai para menos de um terço.",
+            "A barra da esquerda recolhe e deixa só os ícones: clique na seta redonda ou use Ctrl+B. Arraste a borda para escolher a largura.",
+            "Os cards acompanham o tamanho da janela e fecham a fileira, sem sobra do lado.",
+            "No pé do menu, quantas skins estão ligadas e quanto de memória e de processador o motor do Kage está usando.",
+            "Carrossel com mais de um monitor: telas com o mesmo wallpaper trocam juntas, e telas com wallpapers diferentes continuam diferentes.",
+        ],
+    },
     Note {
         version: "0.6.2",
         date: "24 de dezembro de 2026",
@@ -110,3 +127,15 @@ pub const NOTES: &[Note] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_note_is_translated() {
+        for n in super::NOTES {
+            for text in [n.date, n.title].iter().chain(n.items) {
+                assert!(kage_core::has_translation(text), "{} sem tradução: {text}", n.version);
+            }
+        }
+    }
+}

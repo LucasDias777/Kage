@@ -1,6 +1,7 @@
 //! Versões publicadas do Kage: a última release do repositório público no GitHub. A janela usa
 //! para a tela de Atualizações; o motor, para o item de atualização do menu da bandeja.
 
+use kage_text::{t, tf};
 use serde::Deserialize;
 use windows::Foundation::Uri;
 use windows::Web::Http::HttpClient;
@@ -85,22 +86,22 @@ pub fn latest() -> Result<Option<Release>, String> {
     let url = std::env::var("KAGE_RELEASE_URL").unwrap_or(url);
     let response = http_client()
         .and_then(|c| c.GetAsync(&Uri::CreateUri(&HSTRING::from(url))?)?.join())
-        .map_err(|e| format!("sem conexão com o GitHub ({})", e.message()))?;
+        .map_err(|e| tf("sem conexão com o GitHub ({})", &[&e.message()]))?;
     let status = response.StatusCode().map(|s| s.0).unwrap_or(0);
     if status == 404 {
         return Ok(None);
     }
     if !(200..300).contains(&status) {
         return Err(match status {
-            403 | 429 => "o GitHub pediu para esperar um pouco antes de procurar de novo".into(),
-            _ => format!("o GitHub respondeu {status}"),
+            403 | 429 => t("o GitHub pediu para esperar um pouco antes de procurar de novo").into(),
+            _ => tf("o GitHub respondeu {}", &[&status]),
         });
     }
     let text = response
         .Content()
         .and_then(|c| c.ReadAsStringAsync()?.join())
-        .map_err(|e| format!("resposta do GitHub incompleta ({})", e.message()))?;
-    let api: ApiRelease = serde_json::from_str(&text.to_string()).map_err(|e| format!("resposta do GitHub estranha ({e})"))?;
+        .map_err(|e| tf("resposta do GitHub incompleta ({})", &[&e.message()]))?;
+    let api: ApiRelease = serde_json::from_str(&text.to_string()).map_err(|e| tf("resposta do GitHub estranha ({})", &[&e]))?;
     Ok(Some(Release {
         version: api.tag_name.trim_start_matches(['v', 'V']).to_string(),
         notes: api.body.unwrap_or_default(),

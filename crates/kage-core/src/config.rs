@@ -1,9 +1,11 @@
 //! O `config.json` do Kage.
 
+use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
+use kage_text::Language;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,6 +251,26 @@ pub struct SkinEntry {
     pub keep_on_screen: bool,
     pub save_position: bool,
     pub snap_edges: bool,
+    /// Tamanho em percentual (100 = o do arquivo da skin).
+    pub scale: f32,
+    /// Escolhas do usuário nesta skin (a cidade, a data, o texto da nota), pelo nome da variável.
+    pub vars: BTreeMap<String, String>,
+}
+
+/// Limites do tamanho de uma skin, em percentual.
+pub const SKIN_SCALE: (f32, f32) = (50.0, 250.0);
+
+impl SkinEntry {
+    /// Tamanho como fator (1,0 = 100%), sem os absurdos de um arquivo mexido à mão.
+    pub fn scale_factor(&self) -> f32 {
+        if self.scale.is_finite() { self.scale.clamp(SKIN_SCALE.0, SKIN_SCALE.1) / 100.0 } else { 1.0 }
+    }
+
+    /// Tamanho com que uma skin do Kage nasce numa tela: elas são desenhadas para 1440 linhas. Numa
+    /// tela menor encolhem pouco, para a letra continuar legível.
+    pub fn scale_for(screen_height: i32) -> f32 {
+        ((screen_height as f32 / 1440.0 * 20.0).round() * 5.0).clamp(80.0, 200.0)
+    }
 }
 
 impl Default for SkinEntry {
@@ -271,12 +293,14 @@ impl Default for SkinEntry {
             keep_on_screen: true,
             save_position: true,
             snap_edges: true,
+            scale: 100.0,
+            vars: BTreeMap::new(),
         }
     }
 }
 
 /// Quantas skins podem ficar ligadas ao mesmo tempo, somando todas as telas.
-pub const MAX_ACTIVE_SKINS: usize = 3;
+pub const MAX_ACTIVE_SKINS: usize = 5;
 
 /// A mesma skin em pacotes copiados para outra tela (`Mond` e `Mond2`) tem a mesma chave:
 /// `mond\clock`. Os números no fim do nome do pacote saem.
@@ -415,6 +439,8 @@ pub enum Backdrop {
 pub struct General {
     pub start_with_windows: bool,
     pub theme: ThemeChoice,
+    /// Idioma da janela, da bandeja e das skins.
+    pub language: Language,
     /// Com mais de um monitor, perguntar onde colocar o wallpaper clicado.
     pub ask_monitor: bool,
     pub backdrop: Backdrop,
@@ -458,6 +484,7 @@ impl Default for General {
     fn default() -> Self {
         Self {
             start_with_windows: false,
+            language: Language::default(),
             theme: ThemeChoice::System,
             ask_monitor: true,
             backdrop: Backdrop::Default,
@@ -484,6 +511,20 @@ pub struct WindowPlace {
     pub maximized: bool,
 }
 
+/// Barra da esquerda (biblioteca e skins): aberta ou só com os ícones, e a largura dela aberta.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SideMenu {
+    pub closed: bool,
+    pub width: f32,
+}
+
+impl Default for SideMenu {
+    fn default() -> Self {
+        Self { closed: false, width: 248.0 }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -502,6 +543,7 @@ pub struct Config {
     /// Tamanho e posição da janela; sem isso, ela abre no tamanho original.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
+    pub side_menu: SideMenu,
 }
 
 impl Default for Config {
@@ -518,6 +560,7 @@ impl Default for Config {
             carousel: Carousel::default(),
             general: General::default(),
             window: None,
+            side_menu: SideMenu::default(),
         }
     }
 }
@@ -739,27 +782,24 @@ impl Config {
     }
 
     /// "Alterar wallpaper" da bandeja: um wallpaper sorteado da biblioteca em cada monitor
-    /// (disposição Tela) ou no de Span e Duplicar, diferente do que estava quando dá.
+    /// (disposição Tela) ou no de Span e Duplicar, diferente do que estava quando dá. Na disposição
+    /// Tela vale a regra do carrossel: monitores iguais continuam iguais, e diferentes, diferentes.
     /// `seed` vem do relógio. Sem nada na biblioteca, não muda nada e devolve falso.
     pub fn random_wallpapers(&mut self, devices: &[String], seed: u64) -> bool {
         if self.library.is_empty() {
             return false;
         }
-        let mut dice = Dice::new(seed);
-        let mut pick = |current: Option<&str>| -> String {
-            let others: Vec<&Wallpaper> = self.library.iter().filter(|w| Some(w.id.as_str()) != current).collect();
-            let pool = if others.is_empty() { self.library.iter().collect() } else { others };
-            pool[dice.below(pool.len())].id.clone()
-        };
+        let pool = self.library.iter().map(|w| w.id.clone()).collect();
+        let mut draw = Draw::new(pool, true, Vec::new(), seed);
         match self.arrangement {
             Arrangement::PerScreen => {
-                let chosen: Vec<(String, String)> =
-                    devices.iter().map(|d| (d.clone(), pick(self.screen_wallpaper(d)))).collect();
-                for (device, id) in chosen {
-                    self.assign(&device, Some(&id));
+                let empty: Vec<&String> = devices.iter().filter(|d| self.screen_wallpaper(d).is_none()).collect();
+                self.change_screens(devices, &mut draw);
+                for device in empty {
+                    self.assign(device, Some(&draw.next(None)));
                 }
             }
-            _ => self.shared = Some(pick(self.shared.as_deref())),
+            _ => self.shared = Some(draw.next(self.shared.as_deref())),
         }
         true
     }
@@ -773,66 +813,121 @@ impl Config {
     }
 
     /// Troca os wallpapers da tela pelos próximos do carrossel e marca a hora. Na disposição Tela,
-    /// cada monitor anda sozinho e dois não recebem o mesmo; um monitor sem wallpaper continua sem,
-    /// a não ser que nenhum tenha. `usable` deixa de fora os que não dá para abrir (arquivo que
-    /// sumiu). Falso quando não há outro para pôr no lugar.
+    /// monitores com o mesmo wallpaper trocam juntos e os diferentes continuam diferentes; um
+    /// monitor sem wallpaper continua sem, a não ser que nenhum tenha. `usable` deixa de fora os que
+    /// não dá para abrir (arquivo que sumiu). Falso quando não há outro para pôr no lugar.
     pub fn next_in_carousel(&mut self, devices: &[String], seed: u64, now: u64, usable: impl Fn(&Wallpaper) -> bool) -> bool {
         self.carousel.changed_at = now;
-        let pool: Vec<String> = self.carousel_pool().into_iter().filter(|w| usable(w)).map(|w| w.id.clone()).collect();
-        if pool.is_empty() {
-            return false;
-        }
-        let shuffle = self.carousel.shuffle;
-        let mut seen = std::mem::take(&mut self.carousel.seen);
-        seen.retain(|id| pool.contains(id));
-        let mut dice = Dice::new(seed);
-        let mut taken: Vec<String> = Vec::new();
-        let mut next = |current: Option<&str>| -> String {
-            // Sem opção melhor (só um wallpaper, ou mais monitores que wallpapers), repete.
-            let fresh = |id: &String, taken: &[String]| Some(id.as_str()) != current && !taken.contains(id);
-            let at = current.and_then(|c| pool.iter().position(|p| p == c));
-            let chosen = if shuffle {
-                if let Some(c) = current
-                    && at.is_some()
-                    && !seen.iter().any(|s| s == c)
-                {
-                    seen.push(c.to_string());
-                }
-                let mut left: Vec<&String> = pool.iter().filter(|id| fresh(id, &taken) && !seen.contains(id)).collect();
-                if left.is_empty() {
-                    // Todos já passaram: começa outra volta.
-                    seen.clear();
-                    left = pool.iter().filter(|id| fresh(id, &taken)).collect();
-                }
-                if left.is_empty() { None } else { Some(left[dice.below(left.len())].clone()) }
-            } else {
-                let start = at.map_or(0, |i| i + 1);
-                (0..pool.len()).map(|step| &pool[(start + step) % pool.len()]).find(|id| fresh(id, &taken)).cloned()
-            };
-            let id = chosen.unwrap_or_else(|| current.map_or_else(|| pool[0].clone(), str::to_string));
-            taken.push(id.clone());
-            if shuffle && !seen.contains(&id) {
-                seen.push(id.clone());
-            }
-            id
-        };
+        let Some(mut draw) = self.carousel_draw(seed, usable) else { return false };
         let before = (self.screens.clone(), self.shared.clone());
         match self.arrangement {
             Arrangement::PerScreen => {
-                let empty = devices.iter().all(|d| self.screen_wallpaper(d).is_none());
-                let picks: Vec<(String, String)> = devices
-                    .iter()
-                    .filter(|d| empty || self.screen_wallpaper(d).is_some())
-                    .map(|d| (d.clone(), next(self.screen_wallpaper(d))))
-                    .collect();
-                for (device, id) in picks {
-                    self.assign(&device, Some(&id));
+                let on_screen: Vec<&str> = devices.iter().filter_map(|d| self.screen_wallpaper(d)).collect();
+                if on_screen.is_empty() {
+                    for device in devices {
+                        self.assign(device, Some(&draw.next(None)));
+                    }
+                } else if draw.pool.len() == 1 && on_screen.iter().any(|w| *w != on_screen[0]) {
+                    // Um só para monitores diferentes: iria para todos, e daí em diante trocariam juntos.
+                    return false;
+                } else {
+                    self.change_screens(devices, &mut draw);
                 }
             }
-            _ => self.shared = Some(next(self.shared.as_deref())),
+            _ => self.shared = Some(draw.next(self.shared.as_deref())),
         }
-        self.carousel.seen = seen;
+        self.carousel.seen = draw.seen;
         before != (self.screens.clone(), self.shared.clone())
+    }
+
+    /// Dá a cada monitor, menos o `keep`, um wallpaper do carrossel diferente dos outros. É o "um em
+    /// cada monitor" escolhido com o carrossel ligado e todos iguais: iguais, trocariam juntos.
+    pub fn separate_screens(&mut self, devices: &[String], keep: &str, seed: u64, usable: impl Fn(&Wallpaper) -> bool) {
+        let Some(mut draw) = self.carousel_draw(seed, usable) else { return };
+        draw.taken.extend(self.screen_wallpaper(keep).map(str::to_string));
+        for device in devices.iter().filter(|d| !d.eq_ignore_ascii_case(keep)) {
+            let id = draw.next(self.screen_wallpaper(device));
+            self.assign(device, Some(&id));
+        }
+        self.carousel.seen = draw.seen;
+    }
+
+    /// O sorteio com os wallpapers do carrossel; `None` sem nenhum que abra.
+    fn carousel_draw(&self, seed: u64, usable: impl Fn(&Wallpaper) -> bool) -> Option<Draw> {
+        let pool: Vec<String> = self.carousel_pool().into_iter().filter(|w| usable(w)).map(|w| w.id.clone()).collect();
+        (!pool.is_empty()).then(|| Draw::new(pool, self.carousel.shuffle, self.carousel.seen.clone(), seed))
+    }
+
+    /// Troca o wallpaper dos monitores conectados (`devices`) que têm um. A troca é por wallpaper e
+    /// não por monitor: quem mostra o mesmo recebe o mesmo, até o monitor que está desligado agora.
+    fn change_screens(&mut self, devices: &[String], draw: &mut Draw) {
+        let mut changes: Vec<(String, String)> = Vec::new();
+        for current in devices.iter().filter_map(|d| self.screen_wallpaper(d)) {
+            if !changes.iter().any(|(from, _)| from == current) {
+                changes.push((current.to_string(), draw.next(Some(current))));
+            }
+        }
+        for screen in &mut self.screens {
+            let Some(id) = &screen.wallpaper else { continue };
+            if let Some((_, to)) = changes.iter().find(|(from, _)| from == id) {
+                screen.wallpaper = Some(to.clone());
+            } else if let Some((from, _)) = changes.iter().find(|(_, to)| to == id) {
+                // Monitor desligado, com o wallpaper que acabou de ir para outro: fica com o que esse
+                // outro largou. Iguais por acaso, os dois passariam a trocar juntos.
+                screen.wallpaper = Some(from.clone());
+            }
+        }
+    }
+}
+
+/// Escolhe os próximos wallpapers numa troca, sem dar o mesmo duas vezes quando dá.
+struct Draw {
+    pool: Vec<String>,
+    shuffle: bool,
+    /// Os que já passaram nesta volta do sorteio.
+    seen: Vec<String>,
+    /// Os que já saíram nesta troca.
+    taken: Vec<String>,
+    dice: Dice,
+}
+
+impl Draw {
+    /// `pool` não pode estar vazia.
+    fn new(pool: Vec<String>, shuffle: bool, mut seen: Vec<String>, seed: u64) -> Self {
+        seen.retain(|id| pool.contains(id));
+        Self { pool, shuffle, seen, taken: Vec::new(), dice: Dice::new(seed) }
+    }
+
+    /// O que entra no lugar de `current`. Sem opção melhor (só um wallpaper, ou mais monitores que
+    /// wallpapers), repete.
+    fn next(&mut self, current: Option<&str>) -> String {
+        let Self { pool, shuffle, seen, taken, dice } = self;
+        let fresh = |id: &String| Some(id.as_str()) != current && !taken.contains(id);
+        let at = current.and_then(|c| pool.iter().position(|p| p == c));
+        let chosen = if *shuffle {
+            if let Some(c) = current
+                && at.is_some()
+                && !seen.iter().any(|s| s == c)
+            {
+                seen.push(c.to_string());
+            }
+            let mut left: Vec<&String> = pool.iter().filter(|id| fresh(id) && !seen.contains(id)).collect();
+            if left.is_empty() {
+                // Todos já passaram: começa outra volta.
+                seen.clear();
+                left = pool.iter().filter(|id| fresh(id)).collect();
+            }
+            if left.is_empty() { None } else { Some(left[dice.below(left.len())].clone()) }
+        } else {
+            let start = at.map_or(0, |i| i + 1);
+            (0..pool.len()).map(|step| &pool[(start + step) % pool.len()]).find(|id| fresh(id)).cloned()
+        };
+        let id = chosen.unwrap_or_else(|| current.map_or_else(|| pool[0].clone(), str::to_string));
+        taken.push(id.clone());
+        if *shuffle && !seen.contains(&id) {
+            seen.push(id.clone());
+        }
+        id
     }
 }
 
@@ -846,6 +941,15 @@ pub fn wallpaper_id(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn side_menu_starts_open_and_is_remembered() {
+        let old: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.side_menu, SideMenu { closed: false, width: 248.0 }, "config de antes da barra que recolhe");
+        let kept = Config { side_menu: SideMenu { closed: true, width: 320.0 }, ..Default::default() };
+        let read: Config = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+        assert_eq!(read.side_menu, kept.side_menu);
+    }
 
     #[test]
     fn later_holds_the_notice_of_that_version_only_for_some_days() {
@@ -883,6 +987,111 @@ mod tests {
         cfg.assign("B", None);
         cfg.next_in_carousel(&devices, 1, 0, |_| true);
         assert_eq!(cfg.screen_wallpaper("B"), None);
+    }
+
+    /// O que cada tela mostra, pela posição na biblioteca.
+    fn shown(cfg: &Config, ids: &[String], devices: &[String]) -> Vec<Option<usize>> {
+        devices.iter().map(|d| cfg.screen_wallpaper(d).map(|w| ids.iter().position(|i| i == w).unwrap())).collect()
+    }
+
+    fn reopen(cfg: &Config) -> Config {
+        serde_json::from_str(&serde_json::to_string(cfg).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn carousel_keeps_equal_screens_equal_and_different_ones_different() {
+        let devices = ["A".to_string(), "B".to_string()];
+        for shuffle in [false, true] {
+            for equal in [true, false] {
+                let (mut cfg, ids) = with_library(&["a", "b", "c", "d", "e"]);
+                cfg.carousel.shuffle = shuffle;
+                cfg.assign("A", Some(&ids[0]));
+                cfg.assign("B", Some(&ids[if equal { 0 } else { 1 }]));
+                for step in 0..200u64 {
+                    // O computador reinicia a cada troca.
+                    cfg = reopen(&cfg);
+                    let before = shown(&cfg, &ids, &devices);
+                    // De vez em quando só um dos monitores está ligado na hora da troca.
+                    let on = match step % 4 {
+                        1 => &devices[..1],
+                        3 => &devices[1..],
+                        _ => &devices[..],
+                    };
+                    assert!(cfg.next_in_carousel(on, step * 31 + 7, step, |_| true));
+                    let now = shown(&cfg, &ids, &devices);
+                    assert_eq!(now[0] == now[1], equal, "sorteio {shuffle}, troca {step}: {before:?} -> {now:?}");
+                    assert!(on.iter().all(|d| { let i = (d == "B") as usize; now[i] != before[i] }), "quem está ligado troca");
+                    assert_eq!(cfg.arrangement, Arrangement::PerScreen, "o modo não muda sozinho");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn carousel_with_three_screens_moves_the_equal_pair_together() {
+        let (mut cfg, ids) = with_library(&["a", "b", "c", "d"]);
+        let devices = ["A".to_string(), "B".to_string(), "C".to_string()];
+        for (d, i) in [("A", 0), ("B", 2), ("C", 0)] {
+            cfg.assign(d, Some(&ids[i]));
+        }
+        for _ in 0..12 {
+            cfg.next_in_carousel(&devices, 1, 0, |_| true);
+            let now = shown(&cfg, &ids, &devices);
+            assert!(now[0] == now[2] && now[0] != now[1], "{now:?}");
+        }
+    }
+
+    #[test]
+    fn a_single_chosen_wallpaper_does_not_join_different_screens() {
+        let (mut cfg, ids) = with_library(&["a", "b", "c"]);
+        let devices = ["A".to_string(), "B".to_string()];
+        cfg.assign("A", Some(&ids[0]));
+        cfg.assign("B", Some(&ids[1]));
+        cfg.carousel.only_chosen = true;
+        cfg.carousel.chosen = vec![ids[1].clone()];
+        assert!(!cfg.next_in_carousel(&devices, 1, 9, |_| true));
+        assert_eq!((shown(&cfg, &ids, &devices), cfg.carousel.changed_at), (vec![Some(0), Some(1)], 9));
+        // Iguais, os dois vão para o escolhido.
+        cfg.assign("B", Some(&ids[0]));
+        assert!(cfg.next_in_carousel(&devices, 1, 9, |_| true));
+        assert_eq!(shown(&cfg, &ids, &devices), [Some(1), Some(1)]);
+    }
+
+    #[test]
+    fn one_per_screen_with_the_carousel_on_separates_them_at_once() {
+        let devices = ["A".to_string(), "B".to_string(), "C".to_string()];
+        for shuffle in [false, true] {
+            let (mut cfg, ids) = with_library(&["a", "b", "c", "d"]);
+            cfg.carousel.shuffle = shuffle;
+            devices.iter().for_each(|d| cfg.assign(d, Some(&ids[2])));
+            cfg.separate_screens(&devices, "B", 5, |_| true);
+            let now = shown(&cfg, &ids, &devices);
+            assert_eq!(now[1], Some(2), "o monitor escolhido fica como estava");
+            assert!(now[0] != now[1] && now[2] != now[1] && now[0] != now[2], "{now:?}");
+        }
+        // Com um wallpaper só, não há o que separar.
+        let (mut cfg, ids) = with_library(&["a"]);
+        devices.iter().for_each(|d| cfg.assign(d, Some(&ids[0])));
+        cfg.separate_screens(&devices, "A", 5, |_| true);
+        assert_eq!(shown(&cfg, &ids, &devices), [Some(0); 3]);
+    }
+
+    #[test]
+    fn random_wallpaper_respects_equal_and_different_screens() {
+        let (mut cfg, ids) = with_library(&["a", "b", "c"]);
+        let devices = ["A".to_string(), "B".to_string()];
+        for equal in [true, false] {
+            cfg.assign("A", Some(&ids[0]));
+            cfg.assign("B", Some(&ids[if equal { 0 } else { 1 }]));
+            for seed in 1..60 {
+                let before = shown(&cfg, &ids, &devices);
+                cfg.random_wallpapers(&devices, seed);
+                let now = shown(&cfg, &ids, &devices);
+                assert_eq!(now[0] == now[1], equal, "{before:?} -> {now:?}");
+                assert_ne!(now[0], before[0]);
+            }
+        }
+        assert!(cfg.carousel.seen.is_empty(), "não mexe na volta do carrossel");
     }
 
     #[test]
@@ -1070,7 +1279,7 @@ mod tests {
     fn copied_suites_share_the_same_skin_key() {
         assert_eq!(skin_key("Mond\\Clock"), "mond\\clock");
         assert_eq!(skin_key("Mond2\\Clock"), "mond\\clock");
-        assert_eq!(skin_key("illustro\\Disk"), "illustro\\disk");
+        assert_eq!(skin_key("Painel\\Disk"), "painel\\disk");
         assert_eq!(skin_key("Pacote 3\\Sub2\\Relogio"), "pacote \\sub2\\relogio", "só o nome do pacote perde o número");
     }
 

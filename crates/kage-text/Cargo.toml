@@ -1,0 +1,8 @@
+[package]
+name = "kage-text"
+version.workspace = true
+edition.workspace = true
+description = "Textos do Kage em português, inglês e espanhol, para a janela, o motor e as skins"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

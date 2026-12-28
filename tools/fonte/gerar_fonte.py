@@ -1,4 +1,4 @@
-"""Fonte "Kage Display": letras dos dias da semana e o enfeite do horário, construídas do zero.
+"""Fonte "Kage Display": maiúsculas, números, acentos e o enfeite do horário, construídos do zero.
 
 Cada letra sai de geometria: hastes, arcos de círculo ou de elipse (centro e raios), cortes de 45° e 60°,
 todos sobre a grade da fonte (em 1000; maiúsculas de 800). Nenhum contorno é lido de outra fonte: o
@@ -8,7 +8,7 @@ A grade está em números inteiros de propósito: o DirectWrite do motor quantiz
 degraus, e uma borda 0,67 unidade fora do lugar já muda um degrau inteiro na tela.
 
 Uso (precisa do fonttools: pip install fonttools):
-    python tools/fonte/gerar_fonte.py assets/skins/Kage/KageDisplay.otf
+    python tools/fonte/gerar_fonte.py assets/skins/Kage/recursos/KageDisplay.otf
 """
 import math
 import sys
@@ -74,6 +74,20 @@ class Caminho:
             a, p0 = b, p3
         self.cur = p0
         return self
+
+
+    def pontos(self):
+        """Os cantos (de um contorno só de retas)."""
+        return [op[1] for op in self.ops]
+
+    def girado(self, largura, altura):
+        """O contorno virado de cabeça para baixo dentro de largura x altura."""
+        g = lambda p: (largura - p[0], altura - p[1])
+        novo = Caminho(g(self.ops[0][1]))
+        for op in self.ops[1:]:
+            novo.ops.append((op[0], g(op[1]) if op[0] == "L" else tuple(g(p) for p in op[1])))
+        novo.cur = g(self.cur)
+        return novo
 
 
 def poli(*pts):
@@ -241,6 +255,197 @@ def letra_X():
             poli((795, H), (626, H), cima, dir_), poli(baixo, (626, 0), (795, 0), dir_)], []
 
 
+# ---------------------------------------------------------------- letras das outras skins e idiomas
+# (inglês e espanhol pedem F H J K L P V W Y Z, É e Ñ). As de cima são as do Relógio: não mudam.
+
+def letra_F():
+    # a parte de cima é a do E; a barra do meio desce até a base
+    return [poli((0, H), (0, 450), (TX, 583), (TX, TOPO), (520, TOPO), (520, H)),
+            poli((0, 0), (TX, 0), (TX, M0), (453, M0), (453, M1), (83, M1), (0, 383))], []
+
+
+def letra_H():
+    # haste da esquerda interrompida acima da barra, como no E
+    return [poli((0, H), (0, 450), (TX, 583), (TX, H)),
+            poli((0, 0), (TX, 0), (TX, M0), (533, M0), (533, 0), (666, 0), (666, H), (533, H), (533, M1),
+                 (83, M1), (0, 383))], []
+
+
+def letra_J():
+    c = (Caminho((0, 266)).arco(266, 266, 266, 266, 360, +1).l(532, H).l(166, H).l(300, TOPO).l(399, TOPO)
+         .l(399, 266).arco(266, 266, 133, 132, 180, -1))
+    return [c], []
+
+
+def letra_K():
+    # haste cortada como a do R e o "<" solto dela
+    return [poli((0, H), (0, 450), (TX, 583), (TX, H)), poli((0, 0), (TX, 0), (TX, 380), (0, 247)),
+            poli((432, H), (602, H), (362, 400), (602, 0), (432, 0), (192, 400))], []
+
+
+def letra_L():
+    return [poli((0, 0), (399, 0), (533, BASE), (TX, BASE), (TX, 668), (0, H))], []
+
+
+def letra_P():
+    c = (Caminho((332, 268)).l(351, 268).arco(351, 534, 266, 266, 90, +1).l(0, H).l(69, 681).l(84, TOPO)
+         .l(351, TOPO).arco(351, 533, 133, 133, -90, -1).l(200, 400))
+    return [c, poli((0, 0), (TX, 0), (TX, 380), (0, 247))], []
+
+
+def letra_V():
+    # o A de cabeça para baixo: a perna da direita interrompida entre 534 e 667
+    return [poli((0, H), (148, H), (400, 296), (519, 534), (667, 534), (400, 0)),
+            poli((585.5, 667), (733.5, 667), (800, H), (652, H))], []
+
+
+def letra_W():
+    # o M girado
+    return [poli(*[(801 - x, H - y) for x, y in letra_M()[0][0].pontos()])], []
+
+
+def letra_Y():
+    # o braço da direita é solto, cortado paralelo ao da esquerda
+    return [poli((0, H), (165, H), (467, 373.7), (467, 0), (333, 0), (333, 330)),
+            poli((800, H), (635, H), (470.6, 568), (553.1, 451.5))], []
+
+
+def letra_Z():
+    return [poli((0, H), (134, TOPO), (424, TOPO), (0, 110), (0, 0), (466, 0), (600, BASE), (176, BASE),
+                 (600, 690), (600, H))], []
+
+
+# ---------------------------------------------------------------- acentos
+# Entre 845 e 960, no meio da letra (`cx`), com os mesmos 45° do Á.
+
+def _agudo(cx):
+    return poli((cx - 85, 845), (cx + 35, 845), (cx + 145, 955), (cx + 25, 955))
+
+
+def _circunflexo(cx):
+    return poli((cx - 170, 845), (cx - 50, 845), (cx, 895), (cx + 50, 845), (cx + 170, 845), (cx + 60, 955), (cx - 60, 955))
+
+
+def _til(cx):
+    return poli((cx - 185, 850), (cx - 85, 950), (cx + 5, 950), (cx + 60, 895), (cx + 85, 895), (cx + 185, 955),
+                (cx + 185, 905), (cx + 125, 845), (cx + 35, 845), (cx - 20, 900), (cx - 55, 900), (cx - 105, 850))
+
+
+def _com(letra, acento, cx):
+    def fn():
+        fora, furos = letra()
+        return fora + [acento(cx)], furos
+    return fn
+
+
+# ---------------------------------------------------------------- números (600 de largura, avanço igual)
+
+def num_0():
+    fora = (Caminho((300, H)).arco(300, 500, 300, 300, 180, +1).l(0, 300).arco(300, 300, 300, 300, 360, +1)
+            .l(600, 500).arco(300, 500, 300, 300, 90, +1))
+    furo = (Caminho((300, TOPO)).arco(300, 500, 167, 166, 0, -1).l(467, 300).arco(300, 300, 167, 166, 180, -1)
+            .l(133, 500).arco(300, 500, 167, 166, 90, -1))
+    return [fora], [furo]
+
+
+def num_1():
+    return [poli((280, 0), (413, 0), (413, H), (287, H), (107, 620), (201, 526), (280, 605))], []
+
+
+def num_2():
+    # dois bojos virados: o de cima aberto à esquerda, o de baixo aberto à direita
+    c = (Caminho((233, M0)).arco(233, 233.5, 100, 99.5, 270, +1).l(507, BASE).l(373, 0).l(233, 0)
+         .arco(233, 233, 233, 233, 90, -1).l(367, M1).arco(367, 566, 100, 100, 90, +1).l(93, TOPO).l(227, H)
+         .l(367, H).arco(367, 566.5, 233, 233.5, -90, -1))
+    return [c], []
+
+
+def num_3():
+    c = (Caminho((93, 0)).l(367, 0).arco(367, 233, 233, 233, (530, 400), +1).arco(367, 567, 233, 233, 90, +1)
+         .l(93, H).l(227, TOPO).l(367, TOPO).arco(367, 566, 100, 100, -90, -1).l(263, M1).l(130, M0).l(367, M0)
+         .arco(367, 233.5, 100, 99.5, -90, -1).l(227, BASE))
+    return [c], []
+
+
+def num_4():
+    return [poli((0, 200), (433, 200), (433, 0), (566, 0), (566, H), (433, H), (433, M0), (TX, M0), (TX, 667),
+                 (0, H))], []
+
+
+def num_5():
+    c = (Caminho((367, M0)).arco(367, 233.5, 100, 99.5, -90, -1).l(93, BASE).l(227, 0).l(367, 0)
+         .arco(367, 233, 233, 233, 90, +1).l(TX, M1).l(TX, TOPO).l(560, TOPO).l(426, H).l(0, H).l(0, M0))
+    return [c], []
+
+
+def _seis():
+    fora = (Caminho((540, TOPO)).l(406, H).l(300, H).arco(300, 500, 300, 300, 180, +1).l(0, 267)
+            .arco(300, 267, 300, 267, 450, +1).l(136.3, 534).arco(300, 500, 167, 166, 90, -1))
+    furo = Caminho((300, 400)).arco(300, 267, 167, 133, 90, -1)
+    return fora, furo
+
+
+def num_6():
+    fora, furo = _seis()
+    return [fora], [furo]
+
+
+def num_7():
+    return [poli((0, H), (134, TOPO), (402, TOPO), (92, 0), (239, 0), (566, 703), (566, H))], []
+
+
+def num_8():
+    fora = (Caminho((233, 0)).l(367, 0).arco(367, 233, 233, 233, (530, 400), +1).arco(367, 567, 233, 233, 90, +1)
+            .l(233, H).arco(233, 567, 233, 233, (70, 400), +1).arco(233, 233, 233, 233, 270, +1))
+    cima = (Caminho((233, TOPO)).l(367, TOPO).arco(367, 566, 100, 100, -90, -1).l(233, M1)
+            .arco(233, 566, 100, 100, 90, -1))
+    baixo = (Caminho((233, M0)).l(367, M0).arco(367, 233.5, 100, 99.5, -90, -1).l(233, BASE)
+             .arco(233, 233.5, 100, 99.5, 90, -1))
+    return [fora], [cima, baixo]
+
+
+def num_9():
+    # o 6 de cabeça para baixo
+    return tuple([c.girado(600, H)] for c in _seis())
+
+
+# ---------------------------------------------------------------- pontuação
+
+def ponto():
+    return [poli((0, 0), (TX, 0), (TX, BASE), (0, BASE))], []
+
+
+def virgula():
+    return [poli((0, BASE), (0, 0), (40, 0), (0, -110), (75, -110), (TX, 20), (TX, BASE))], []
+
+
+def dois_pontos():
+    return [poli((0, 170), (TX, 170), (TX, 304), (0, 304)), poli((0, 496), (TX, 496), (TX, 630), (0, 630))], []
+
+
+def hifen():
+    return [poli((0, M0), (260, M0), (327, M1), (67, M1))], []
+
+
+def barra_inclinada():
+    return [poli((0, 0), (143, 0), (463, H), (320, H))], []
+
+
+def grau():
+    return [Caminho((160, H)).arco(160, 640, 160, 160, 90, +1)], [Caminho((160, 725)).arco(160, 640, 85, 85, 90, -1)]
+
+
+def por_cento():
+    anel = lambda x, y: (Caminho((x, y + 175)).arco(x, y, 175, 175, 90, +1), Caminho((x, y + 75)).arco(x, y, 75, 75, 90, -1))
+    (a, fa), (b, fb) = anel(175, 625), anel(665, 175)
+    return [a, b, poli((190, 0), (320, 0), (650, H), (520, H))], [fa, fb]
+
+
+def mais():
+    return [poli((0, 334), (184, 334), (184, 150), (316, 150), (316, 334), (500, 334), (500, 466), (316, 466),
+                 (316, 650), (184, 650), (184, 466), (0, 466))], []
+
+
 def enfeite():
     """O enfeite "em S" em volta do horário (desenho nosso, de 15/11/2026)."""
     direita = poli((2805, -142), (2750, -142), (2805, -198), (4691, -198), (5200, 311), (5200, 300), (5800, 300),
@@ -277,10 +482,51 @@ GLIFOS = [
     ("bar", 0x7C, 6100, enfeite),
     ("Aacute", 0xC1, 899, lambda: _A(True)),
     ("Ccedilla", 0xC7, 720, letra_Ccedil),
+    # as outras skins e os outros idiomas
+    ("F", 0x46, 610, letra_F),
+    ("H", 0x48, 782, letra_H),
+    ("J", 0x4A, 648, letra_J),
+    ("K", 0x4B, 690, letra_K),
+    ("L", 0x4C, 610, letra_L),
+    ("P", 0x50, 710, letra_P),
+    ("V", 0x56, 880, letra_V),
+    ("W", 0x57, 954, letra_W),
+    ("Y", 0x59, 880, letra_Y),
+    ("Z", 0x5A, 710, letra_Z),
+    ("Atilde", 0xC3, 899, _com(lambda: _A(False), _til, 450)),
+    ("Acircumflex", 0xC2, 899, _com(lambda: _A(False), _circunflexo, 450)),
+    ("Eacute", 0xC9, 636, _com(letra_E, _agudo, 250)),
+    ("Ecircumflex", 0xCA, 636, _com(letra_E, _circunflexo, 266)),
+    ("Iacute", 0xCD, 140, _com(letra_I, _agudo, 50)),
+    ("Oacute", 0xD3, 965, _com(letra_O, _agudo, 380)),
+    ("Ocircumflex", 0xD4, 965, _com(letra_O, _circunflexo, 400)),
+    ("Otilde", 0xD5, 965, _com(letra_O, _til, 400)),
+    ("Uacute", 0xDA, 782, _com(letra_U, _agudo, 330)),
+    ("Ntilde", 0xD1, 818, _com(letra_N, _til, 333)),
+    ("zero", 0x30, 720, num_0),
+    ("one", 0x31, 720, num_1),
+    ("two", 0x32, 720, num_2),
+    ("three", 0x33, 720, num_3),
+    ("four", 0x34, 720, num_4),
+    ("five", 0x35, 720, num_5),
+    ("six", 0x36, 720, num_6),
+    ("seven", 0x37, 720, num_7),
+    ("eight", 0x38, 720, num_8),
+    ("nine", 0x39, 720, num_9),
+    ("period", 0x2E, 240, ponto),
+    ("comma", 0x2C, 240, virgula),
+    ("colon", 0x3A, 250, dois_pontos),
+    ("hyphen", 0x2D, 430, hifen),
+    ("slash", 0x2F, 560, barra_inclinada),
+    ("degree", 0xB0, 420, grau),
+    ("percent", 0x25, 950, por_cento),
+    ("plus", 0x2B, 610, mais),
 ]
 
 # Pares em GPOS (o DirectWrite do motor só aplica o kern por GPOS)
-PARES = [("C", "A", -170), ("Ccedilla", "A", -170), ("D", "A", -100), ("T", "A", -190)]
+PARES = [("C", "A", -170), ("Ccedilla", "A", -170), ("D", "A", -100), ("T", "A", -190),
+         ("A", "V", -150), ("V", "A", -150), ("L", "T", -120), ("L", "V", -120), ("L", "Y", -120), ("P", "A", -150),
+         ("F", "A", -120), ("A", "Y", -120), ("Y", "A", -120), ("A", "T", -100)]
 
 # Dicas de haste (hinting) das letras de traço redondo ou cheio: (horizontais, verticais), cada uma (de, até).
 # Fantasma na base = (21, 0); no topo = (800, 780). O DirectWrite encaixa essas bordas no pixel.

@@ -1,13 +1,15 @@
 //! Conversa com o motor (`kage-engine.exe`, na mesma pasta desta janela).
 
+use std::cell::RefCell;
 use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, WPARAM};
 use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
+use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId, PostMessageW};
 use windows_core::HSTRING;
 
@@ -60,26 +62,81 @@ pub fn restart() {
         if !is_running() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(100));
     }
     let _ = start();
 }
 
-/// RAM privada do motor em MB, para o rodapé.
-pub fn memory_mb() -> Option<u64> {
-    let hwnd = window()?;
+/// O que o motor gasta agora.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Usage {
+    /// RAM privada.
+    pub memory_mb: u64,
+    /// Parte do processador inteiro, em %, como no Gerenciador de Tarefas. `None` na primeira leitura:
+    /// é a diferença entre duas.
+    pub cpu: Option<f32>,
+}
+
+/// Leituras mais juntas que isto dão uma porcentagem que pula: vale a anterior.
+const CPU_WINDOW: Duration = Duration::from_millis(1000);
+
+struct CpuReading {
+    pid: u32,
+    spent: Duration,
+    at: Instant,
+    cpu: Option<f32>,
+}
+
+/// O gasto do motor aberto, para o rodapé.
+pub fn usage() -> Option<Usage> {
+    thread_local! {
+        static LAST: RefCell<Option<CpuReading>> = const { RefCell::new(None) };
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(window()?, Some(&mut pid)) };
+    let (memory_mb, spent) = measure(pid)?;
+    let at = Instant::now();
+    let cpu = LAST.with_borrow_mut(|last| {
+        let previous = last.as_ref().filter(|l| l.pid == pid);
+        if let Some(l) = previous.filter(|l| at - l.at < CPU_WINDOW) {
+            return l.cpu;
+        }
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let cpu = previous.map(|l| cpu_share(spent.saturating_sub(l.spent), at - l.at, cores));
+        *last = Some(CpuReading { pid, spent, at, cpu });
+        cpu
+    });
+    Some(Usage { memory_mb, cpu })
+}
+
+/// Tempo de processador gasto num intervalo, em % de todos os núcleos juntos.
+fn cpu_share(spent: Duration, elapsed: Duration, cores: usize) -> f32 {
+    if elapsed.is_zero() {
+        return 0.0;
+    }
+    (spent.as_secs_f32() / elapsed.as_secs_f32() / cores.max(1) as f32 * 100.0).clamp(0.0, 100.0)
+}
+
+/// RAM privada em MB e tempo de processador desde que o processo abriu.
+fn measure(pid: u32) -> Option<(u64, Duration)> {
     unsafe {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, pid).ok()?;
         let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
-        let ok = K32GetProcessMemoryInfo(
+        let memory = K32GetProcessMemoryInfo(
             process,
             (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
             size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
         );
+        let [mut created, mut ended, mut kernel, mut user] = [FILETIME::default(); 4];
+        let times = GetProcessTimes(process, &mut created, &mut ended, &mut kernel, &mut user);
         let _ = CloseHandle(process);
-        ok.as_bool().then_some(counters.PrivateUsage as u64 / (1024 * 1024))
+        if !memory.as_bool() || times.is_err() {
+            return None;
+        }
+        // Em passos de 100 nanossegundos.
+        let ticks = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+        let spent = Duration::from_nanos((ticks(kernel) + ticks(user)) * 100);
+        Some((counters.PrivateUsage as u64 / (1024 * 1024), spent))
     }
 }
 
@@ -177,5 +234,26 @@ mod tests {
         assert!(read_skin(&mut from).is_none(), "o motor saiu no meio da imagem");
         assert!(read_skin(&mut [0u8; 8].as_slice()).is_none(), "tamanho zero");
         assert!(read_skin(&mut [255u8; 8].as_slice()).is_none(), "tamanho absurdo");
+    }
+
+    #[test]
+    fn cpu_is_a_share_of_the_whole_processor() {
+        let two = Duration::from_secs(2);
+        assert_eq!(cpu_share(two, two, 16), 6.25, "um núcleo inteiro de 16");
+        assert_eq!(cpu_share(Duration::ZERO, two, 16), 0.0);
+        assert_eq!(cpu_share(Duration::from_secs(40), two, 16), 100.0, "nunca passa do todo");
+        assert_eq!(cpu_share(two, Duration::ZERO, 16), 0.0);
+    }
+
+    #[test]
+    fn measures_a_running_process() {
+        let (_, before) = measure(std::process::id()).unwrap();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(80) {
+            std::hint::spin_loop();
+        }
+        let (memory, after) = measure(std::process::id()).unwrap();
+        assert!(memory > 0 && after > before, "{memory} MB, {before:?} -> {after:?}");
+        assert!(measure(0).is_none(), "processo que não abre");
     }
 }

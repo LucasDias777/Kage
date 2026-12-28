@@ -164,7 +164,7 @@ component AddRow inherits Rectangle {
             }
         }
         if !root.done && root.item.state != 2: Text {
-            text: root.item.state == 1 ? Math.round(root.item.progress * 100) + "%" : "Na fila";
+            text: root.item.state == 1 ? Math.round(root.item.progress * 100) + "%" : @tr("Na fila");
             color: Theme.secondary;
             font-size: 13px;
             vertical-alignment: center;
@@ -174,7 +174,7 @@ component AddRow inherits Rectangle {
             horizontal-stretch: 1;
             TextBox {
                 text: root.item.name;
-                placeholder: "Nome";
+                placeholder: @tr("Nome");
                 edited(text) => { root.rename(text); }
                 accepted => { root.refocus(); }
                 left => { root.refocus(); }
@@ -184,7 +184,7 @@ component AddRow inherits Rectangle {
             alignment: center;
             SecondaryButton {
                 icon: @image-url("icons/monitor-check.svg");
-                text: "Usar";
+                text: @tr("Usar");
                 clicked => { root.use(); }
             }
         }
@@ -198,7 +198,7 @@ component SkinPick inherits Rectangle {
     callback clicked();
     property <bool> checked: root.pickable && root.item.picked;
     accessible-role: button;
-    accessible-label: root.item.name + (!root.pickable ? "" : root.item.picked ? ", escolhida" : ", fora");
+    accessible-label: root.item.name + (!root.pickable ? "" : root.item.picked ? @tr(", escolhida") : @tr(", fora"));
     accessible-action-default => { root.clicked(); }
     height: 130px;
     Rectangle {
@@ -218,7 +218,7 @@ component SkinPick inherits Rectangle {
             opacity: root.pickable && !root.checked ? 0.4 : 1;
         }
         if !root.item.has-preview: Text {
-            text: "Desenhando…";
+            text: @tr("Desenhando…");
             color: #8b939b;
             font-size: 12px;
         }
@@ -302,13 +302,13 @@ export component AddDialog inherits Rectangle {
     height: box.preferred-height;
     box := Dialog {
         dialog-width: 640px;
-        title: root.choosing ? "Adicionar" : root.kind == 0 ? (root.items.length == 1 ? (root.step == 2 ? "Adicionando 1 wallpaper" : "1 wallpaper adicionado") : root.step == 2 ? "Adicionando " + root.items.length + " wallpapers" : root.items.length + " wallpapers adicionados") : root.step == 2 ? root.pack-name : root.pack.length == 1 ? "1 skin adicionada" : root.pack.length + " skins adicionadas";
+        title: root.choosing ? @tr("Adicionar") : root.kind == 0 ? (root.items.length == 1 ? (root.step == 2 ? @tr("Adicionando 1 wallpaper") : @tr("1 wallpaper adicionado")) : root.step == 2 ? @tr("Adicionando {} wallpapers", root.items.length) : @tr("{} wallpapers adicionados", root.items.length)) : root.step == 2 ? root.pack-name : root.pack.length == 1 ? @tr("1 skin adicionada") : @tr("{} skins adicionadas", root.pack.length);
         note: root.kind == 1 && root.step == 2 ? root.pack-note : "";
-        tabs: root.choosing ? ["Wallpapers", "Skins"] : [];
+        tabs: root.choosing ? [@tr("Wallpapers"), @tr("Skins")] : [];
         tab-icons: [@image-url("icons/layout-grid.svg"), @image-url("icons/gauge.svg")];
         tab <=> root.kind;
         secondary-icon: root.step == 3 ? @image-url("icons/plus.svg") : root.step == 2 && root.kind == 1 ? @image-url("icons/arrow-left.svg") : @image-url("icons/x.svg");
-        secondary-text: root.choosing ? "Cancelar" : root.step == 3 ? "Adicionar mais" : root.kind == 0 ? "Fechar" : "Voltar";
+        secondary-text: root.choosing ? @tr("Cancelar") : root.step == 3 ? @tr("Adicionar mais") : root.kind == 0 ? @tr("Fechar") : @tr("Voltar");
         secondary => {
             if root.choosing || (root.step == 2 && root.kind == 0) {
                 root.close();
@@ -317,7 +317,7 @@ export component AddDialog inherits Rectangle {
             }
         }
         primary-icon: root.step == 3 ? @image-url("icons/check.svg") : @image-url("icons/plus.svg");
-        primary-text: root.step == 3 ? "Concluir" : root.step == 2 && root.kind == 1 ? (root.picked == 1 ? "Adicionar 1 skin" : "Adicionar " + root.picked + " skins") : "";
+        primary-text: root.step == 3 ? @tr("Concluir") : root.step == 2 && root.kind == 1 ? (root.picked == 1 ? @tr("Adicionar 1 skin") : @tr("Adicionar {} skins", root.picked)) : "";
         primary-enabled: root.step == 3 || root.picked > 0;
         primary => {
             if root.step == 3 {
@@ -329,24 +329,24 @@ export component AddDialog inherits Rectangle {
 
         if root.choosing && root.kind == 0: DropZone {
             icon: @image-url("icons/upload.svg");
-            title: "Arraste os arquivos para cá";
-            over-title: "Solte para adicionar";
-            formats: "MP4, MKV, WebM, MOV, AVI, WMV, JPG, PNG, WebP, BMP, TIFF e GIF";
+            title: @tr("Arraste os arquivos para cá");
+            over-title: @tr("Solte para adicionar");
+            formats: @tr("MP4, MKV, WebM, MOV, AVI, WMV, JPG, PNG, WebP, BMP, TIFF e GIF");
             main-icon: @image-url("icons/files.svg");
-            main-text: "Escolher arquivos";
-            other-text: "Escolher pasta";
+            main-text: @tr("Escolher arquivos");
+            other-text: @tr("Escolher pasta");
             over: root.step == 1;
             main => { root.pick-files(); }
             other => { root.pick-folder(); }
         }
         if root.choosing && root.kind == 1: DropZone {
             icon: @image-url("icons/package.svg");
-            title: root.busy ? "Abrindo o pacote…" : "Arraste o pacote da skin para cá";
-            over-title: "Solte para ver as skins";
-            formats: "Skins do Rainmeter: pacote .rmskin, .zip ou a pasta já extraída";
+            title: root.busy ? @tr("Abrindo o pacote…") : @tr("Arraste o pacote da skin para cá");
+            over-title: @tr("Solte para ver as skins");
+            formats: @tr("Skins do Rainmeter: pacote .rmskin, .zip ou a pasta já extraída");
             main-icon: @image-url("icons/package.svg");
-            main-text: "Escolher pacote";
-            other-text: "Escolher pasta";
+            main-text: @tr("Escolher pacote");
+            other-text: @tr("Escolher pasta");
             over: root.step == 1;
             busy: root.busy;
             main => { root.pick-pack(); }
@@ -370,7 +370,7 @@ export component AddDialog inherits Rectangle {
 
         // Skins do pacote: conferir antes, escolher as telas depois
         if !root.choosing && root.kind == 1: Text {
-            text: root.step == 2 ? "Escolha quais entram no Kage." : "Clique numa skin para escolher as telas.";
+            text: root.step == 2 ? @tr("Escolha quais entram no Kage.") : @tr("Clique numa skin para escolher as telas.");
             color: Theme.secondary;
             font-size: 14px;
         }

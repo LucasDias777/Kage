@@ -128,7 +128,7 @@ export component WindowCard inherits Rectangle {
     callback set-opening(int);
     callback center();
     callback reset();
-    property <bool> found: Search.settings == "" || Search.matches("Janela do Kage: onde a janela abre, onde eu deixei, no meio da tela. Tamanho e posição, centralizar agora, voltar ao padrão, restaurar", Search.settings);
+    property <bool> found: Search.settings == "" || Search.matches(@tr("Janela do Kage: onde a janela abre, onde eu deixei, no meio da tela. Tamanho e posição, centralizar agora, voltar ao padrão, restaurar"), Search.settings);
     visible: root.found;
     min-height: root.found ? 188px : 0px;
     max-height: root.found ? 10000px : 0px;
@@ -152,25 +152,25 @@ export component WindowCard inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             Text {
-                text: "Onde a janela abre";
+                text: @tr("Onde a janela abre");
                 color: Theme.text;
                 font-size: 14px;
             }
             Text {
-                text: root.opening == 1 ? "No meio da tela, com o último tamanho que você deixou." : "No mesmo lugar e com o mesmo tamanho que você deixou.";
+                text: root.opening == 1 ? @tr("No meio da tela, com o último tamanho que você deixou.") : @tr("No mesmo lugar e com o mesmo tamanho que você deixou.");
                 color: Theme.secondary;
                 font-size: 12px;
                 wrap: word-wrap;
             }
             Rectangle { vertical-stretch: 1; }
             Text {
-                text: root.maximized ? "Maximizada" : root.size;
+                text: root.maximized ? @tr("Maximizada") : root.size;
                 color: Theme.text;
                 font-size: 22px;
                 font-weight: 600;
             }
             Text {
-                text: !root.maximized && root.size == root.default-size ? "Tamanho atual, igual ao padrão" : "Tamanho atual · o padrão é " + root.default-size;
+                text: !root.maximized && root.size == root.default-size ? @tr("Tamanho atual, igual ao padrão") : @tr("Tamanho atual · o padrão é {}", root.default-size);
                 color: Theme.secondary;
                 font-size: 12px;
             }
@@ -180,19 +180,19 @@ export component WindowCard inherits Rectangle {
                 spacing: 8px;
                 SecondaryButton {
                     icon: @image-url("icons/crosshair.svg");
-                    text: "Centralizar agora";
+                    text: @tr("Centralizar agora");
                     enabled: !root.maximized;
                     clicked => { root.center(); }
                 }
                 SecondaryButton {
                     icon: @image-url("icons/rotate-ccw.svg");
-                    text: "Voltar ao padrão";
+                    text: @tr("Voltar ao padrão");
                     clicked => { root.reset(); }
                 }
             }
         }
         OpeningTile {
-            label: "Onde eu deixei";
+            label: @tr("Onde eu deixei");
             selected: root.opening == 0;
             monitor: root.monitors[root.spot.monitor];
             part-x: root.spot.x;
@@ -202,7 +202,7 @@ export component WindowCard inherits Rectangle {
             clicked => { root.set-opening(0); }
         }
         OpeningTile {
-            label: "No meio da tela";
+            label: @tr("No meio da tela");
             selected: root.opening == 1;
             monitor: root.monitors[root.spot.monitor];
             part-x: root.spot.center-x;

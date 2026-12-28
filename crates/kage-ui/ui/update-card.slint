@@ -32,7 +32,7 @@ export component UpdateCard inherits Rectangle {
     border-width: 1px;
     border-color: Theme.stroke;
     accessible-role: groupbox;
-    accessible-label: root.updated ? "Kage atualizado" : "Atualização do Kage";
+    accessible-label: root.updated ? @tr("Kage atualizado") : @tr("Atualização do Kage");
     // Segura o clique e, com o mouse em cima, o relógio.
     over := TouchArea { }
     Timer {
@@ -75,17 +75,17 @@ export component UpdateCard inherits Rectangle {
                 spacing: 2px;
                 horizontal-stretch: 1;
                 Text {
-                    text: root.updated ? "Kage atualizado" : "Kage " + root.version;
+                    text: root.updated ? @tr("Kage atualizado") : "Kage " + root.version;
                     color: Theme.text;
                     font-size: 15px;
                     font-weight: 600;
                     overflow: elide;
                 }
                 Text {
-                    text: root.updated ? "Você está na versão " + root.current
+                    text: root.updated ? @tr("Você está na versão {}", root.current)
                         : root.busy ? root.step
-                        : root.failed ? "Não deu para atualizar"
-                        : "Versão nova · você está na " + root.current;
+                        : root.failed ? @tr("Não deu para atualizar")
+                        : @tr("Versão nova · você está na {}", root.current);
                     color: root.failed ? Theme.danger : Theme.secondary;
                     font-size: 12px;
                     overflow: elide;
@@ -98,7 +98,7 @@ export component UpdateCard inherits Rectangle {
                     width: 32px;
                     height: 32px;
                     icon: @image-url("icons/x.svg");
-                    tip: "Fechar aviso";
+                    tip: @tr("Fechar aviso");
                     clicked => {
                         if root.updated || root.failed {
                             root.close();
@@ -177,7 +177,7 @@ export component UpdateCard inherits Rectangle {
             PrimaryButton {
                 horizontal-stretch: 1;
                 icon: root.updated ? @image-url("icons/sparkles.svg") : root.failed ? @image-url("icons/refresh-cw.svg") : @image-url("icons/download.svg");
-                text: root.updated ? "Ver novidades" : root.failed ? "Tentar de novo" : "Instalar agora";
+                text: root.updated ? @tr("Ver novidades") : root.failed ? @tr("Tentar de novo") : @tr("Instalar agora");
                 clicked => {
                     if root.updated {
                         root.news();
@@ -189,7 +189,7 @@ export component UpdateCard inherits Rectangle {
             SecondaryButton {
                 width: 120px;
                 icon: root.updated ? @image-url("icons/check.svg") : root.failed ? @image-url("icons/x.svg") : @image-url("icons/timer.svg");
-                text: root.updated ? "OK" : root.failed ? "Fechar" : "Depois";
+                text: root.updated ? @tr("OK") : root.failed ? @tr("Fechar") : @tr("Depois");
                 clicked => {
                     if root.updated || root.failed {
                         root.close();
