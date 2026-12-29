@@ -8,6 +8,18 @@ pub const TEXTS: &[crate::Row] = &[
     ("25 de novembro de 2026", "November 25, 2026", "25 de noviembre de 2026"),
     ("22 de novembro de 2026", "November 22, 2026", "22 de noviembre de 2026"),
     ("14 de novembro de 2026", "November 14, 2026", "14 de noviembre de 2026"),
+    // 0.8.1
+    ("Ícone novo, sem fundo", "New icon, no background", "Icono nuevo, sin fondo"),
+    (
+        "Ícone novo na bandeja, no menu Iniciar, na barra de tarefas e no Gerenciador de Tarefas: só o símbolo do Kage, sem o quadrado preto, com um contorno fino que aparece no claro e no escuro.",
+        "New icon in the tray, the Start menu, the taskbar and Task Manager: just the Kage symbol, without the black square, with a thin outline that shows on light and dark.",
+        "Icono nuevo en la bandeja, el menú Inicio, la barra de tareas y el Administrador de tareas: solo el símbolo de Kage, sin el cuadrado negro, con un contorno fino que se ve en claro y en oscuro.",
+    ),
+    (
+        "Com a janela aberta, o ícone do Kage na barra de tarefas sai nítido, sem serrilhado.",
+        "With the window open, the Kage icon on the taskbar comes out sharp, without jagged edges.",
+        "Con la ventana abierta, el icono de Kage en la barra de tareas sale nítido, sin bordes dentados.",
+    ),
     // 0.8.0
     ("Páginas da web, protetor de tela e barra de tarefas", "Web pages, screen saver and taskbar", "Páginas web, protector de pantalla y barra de tareas"),
     (

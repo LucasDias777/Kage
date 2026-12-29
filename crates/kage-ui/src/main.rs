@@ -661,9 +661,10 @@ fn draw_brand(ui: &App, new_scale: Option<f32>) {
     DONE.set(done);
 }
 
-/// Ícones dos cards, a marca e as fotos das grades no tamanho da tela em que a janela está.
+/// Ícones dos cards, a marca, o ícone da janela e as fotos das grades no tamanho da tela em que ela está.
 fn use_scale(ui: &App, scale: f32) {
     pictures::set_scale(scale);
+    frame::use_icon(ui.window(), scale);
     let drawn = ui.global::<Drawn>();
     drawn.set_options(pictures::icon(include_str!("../ui/icons/sliders-vertical.svg"), 17.0, scale));
     drawn.set_star(pictures::icon(include_str!("../ui/icons/star.svg"), 16.0, scale));

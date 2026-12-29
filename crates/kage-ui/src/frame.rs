@@ -9,9 +9,11 @@ use slint::winit_030::WinitWindowAccessor;
 use slint::winit_030::winit::platform::windows::WindowExtWindows;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::window::ResizeDirection;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
+use windows::Win32::UI::Shell::SHDefExtractIconW;
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, ICON_BIG, ICON_SMALL, IsZoomed, SendMessageW, WM_SETICON};
+use windows_core::HSTRING;
 
 /// Intervalo padrão do Windows para dois cliques.
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
@@ -40,6 +42,27 @@ pub fn is_maximized(window: &slint::Window) -> bool {
 pub fn system_scale() -> f32 {
     let dpi = unsafe { GetDpiForSystem() };
     dpi as f32 / 96.0
+}
+
+/// O ícone da janela no tamanho em que o Windows o mostra: 16 pontos no Alt+Tab e 24 na barra de tarefas.
+/// Com um só, grande, ele encolhe sem suavizar, e o contorno da marca sai serrilhado.
+pub fn use_icon(window: &slint::Window, scale: f32) {
+    let (Some(hwnd), Ok(exe)) = (hwnd(window), std::env::current_exe()) else { return };
+    let size = |points: f32| (points * scale).round() as u32;
+    let (mut big, mut small) = (HICON::default(), HICON::default());
+    let sizes = size(16.0) << 16 | size(24.0);
+    let read = unsafe { SHDefExtractIconW(&HSTRING::from(exe.as_os_str()), 0, 0, Some(&mut big), Some(&mut small), sizes) };
+    for (kind, icon) in [(ICON_BIG, big), (ICON_SMALL, small)] {
+        if read.is_err() || icon.is_invalid() {
+            continue;
+        }
+        let (kind, handle) = (WPARAM(kind as usize), LPARAM(icon.0 as isize));
+        let before = unsafe { SendMessageW(hwnd, WM_SETICON, Some(kind), Some(handle)) };
+        // O de antes saiu daqui mesmo, na outra escala.
+        if before.0 != 0 {
+            let _ = unsafe { DestroyIcon(HICON(before.0 as *mut _)) };
+        }
+    }
 }
 
 /// Sombra em volta da janela, como a das janelas com moldura.

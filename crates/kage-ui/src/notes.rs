@@ -11,6 +11,15 @@ pub struct Note {
 
 pub const NOTES: &[Note] = &[
     Note {
+        version: "0.8.1",
+        date: "29 de dezembro de 2026",
+        title: "Ícone novo, sem fundo",
+        items: &[
+            "Ícone novo na bandeja, no menu Iniciar, na barra de tarefas e no Gerenciador de Tarefas: só o símbolo do Kage, sem o quadrado preto, com um contorno fino que aparece no claro e no escuro.",
+            "Com a janela aberta, o ícone do Kage na barra de tarefas sai nítido, sem serrilhado.",
+        ],
+    },
+    Note {
         version: "0.8.0",
         date: "29 de dezembro de 2026",
         title: "Páginas da web, protetor de tela e barra de tarefas",

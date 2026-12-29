@@ -4,11 +4,12 @@
 # A logo que a janela embute já sai menor: aberta inteira, a arte 4K gastaria 19 MB de memória.
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageFilter
 
 RAIZ = Path(__file__).resolve().parent.parent
 MARCA, DOCS = RAIZ / "assets" / "brand", RAIZ / "docs" / "imagens"
 PRETO = (16, 15, 14, 255)  # o preto da arte clara
+CREME, LARANJA = (255, 248, 240, 255), (255, 80, 16, 255)
 # Altura da logo embutida: a maior na tela tem 48 px, e com a tela em 300% são 144. Maior, só atrasaria a abertura.
 ALTURA = 144
 ALTURA_README = 240
@@ -32,15 +33,45 @@ def simbolo(logo):
     return parte.crop(parte.getchannel("A").getbbox())
 
 
+def engorda(mascara, pontos):
+    pontos = round(pontos)
+    while pontos > 0:
+        passo = min(pontos, 6)
+        mascara = mascara.filter(ImageFilter.MaxFilter(2 * passo + 1))
+        pontos -= passo
+    return mascara
+
+
+def placas(figura):
+    """O recorte da placa da frente, laranja, e o da de trás, creme."""
+    alfa, azul = figura.getchannel("A"), figura.getchannel("B")
+    frente = ImageChops.multiply(azul.point(lambda v: 255 if v < 130 else 0), alfa)
+    creme = azul.point(lambda v: 255 if v > 200 else 0)
+    return frente, ImageChops.multiply(ImageChops.subtract(alfa, frente), creme)
+
+
 def icone(figura, lado):
-    """O símbolo sobre o preto da marca: solto, metade dele some num fundo claro ou num escuro."""
-    ocupa = 0.86 if lado <= 24 else 0.80 if lado <= 48 else 0.74
-    grande = lado * 8
-    fundo = Image.new("RGBA", (grande, grande))
-    ImageDraw.Draw(fundo).rounded_rectangle((0, 0, grande - 1, grande - 1), grande * 0.22, fill=PRETO)
-    menor = figura.resize((round(grande * ocupa), round(grande * ocupa * figura.height / figura.width)), Image.LANCZOS)
-    fundo.alpha_composite(menor, ((grande - menor.width) // 2, (grande - menor.height) // 2))
-    return fundo.resize((lado, lado), Image.LANCZOS)
+    """Só o símbolo, sem fundo, com um fio preto em volta: sem ele, a placa creme some onde o Windows é branco."""
+    grande, fio = lado * 8, max(1.0, lado * 0.035)
+    largura = round((lado - 2 * fio) * 8)
+    altura = round(largura * figura.height / figura.width)
+    # Nos pequenos, a borda de cima cai na grade da tela.
+    lugar = (grande - largura) // 2, (grande - altura) // 2 if lado > 32 else round((grande - altura) / 16) * 8
+    recortes = []
+    for placa in placas(figura):
+        recortes.append(Image.new("L", (grande, grande)))
+        recortes[-1].paste(placa.resize((largura, altura), Image.LANCZOS), lugar)
+    frente, tras = recortes
+    if lado <= 32:
+        # O vão entre as placas, que na arte teria menos de um ponto.
+        tras = ImageChops.subtract(tras, engorda(frente, 8 if lado <= 24 else 10))
+    contorno = engorda(ImageChops.lighter(frente, tras), fio * 8).filter(ImageFilter.GaussianBlur(1))
+    pronto = Image.new("RGBA", (grande, grande))
+    for recorte, cor in ((contorno, PRETO), (tras, CREME), (frente, LARANJA)):
+        camada = Image.new("RGBA", (grande, grande), cor)
+        camada.putalpha(recorte)
+        pronto.alpha_composite(camada)
+    return pronto.convert("RGBa").resize((lado, lado), Image.BOX).convert("RGBA")
 
 
 for tema in ("escuro", "claro"):

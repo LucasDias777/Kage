@@ -2297,7 +2297,7 @@ dependencies = [
 
 [[package]]
 name = "kage-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "kage-text",
  "serde",
@@ -2309,7 +2309,7 @@ dependencies = [
 
 [[package]]
 name = "kage-engine"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "kage-core",
  "kage-skins",
@@ -2325,14 +2325,14 @@ dependencies = [
 
 [[package]]
 name = "kage-skins"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "kage-taskbar"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "kage-core",
  "windows",
@@ -2341,7 +2341,7 @@ dependencies = [
 
 [[package]]
 name = "kage-taskbar-xaml"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "windows",
  "windows-core",
@@ -2351,14 +2351,14 @@ dependencies = [
 
 [[package]]
 name = "kage-text"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "kage-ui"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "arboard",
  "flate2",
@@ -2380,7 +2380,7 @@ dependencies = [
 
 [[package]]
 name = "kage-web"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "kage-core",
  "serde",

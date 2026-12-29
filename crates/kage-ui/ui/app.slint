@@ -574,7 +574,7 @@ component BackdropRow inherits Rectangle {
 
 export component App inherits Window {
     title: "Kage";
-    icon: @image-url("../../../assets/brand/kage-icon-256.png");
+    // O ícone vai pelo frame.rs, no tamanho exato: por aqui iria um só, grande.
     // Tamanho original: o da primeira vez e o do "Voltar ao padrão". Na largura cabem 4 cards de 270
     // por fileira: 249 do menu, 64 de margens e 16 entre eles.
     out property <length> default-width: 1444px;

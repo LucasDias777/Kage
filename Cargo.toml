@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/kage-core", "crates/kage-engine", "crates/kage-skins", "crates/kage-taskbar", "crates/kage-taskbar-xaml", "crates/kage-text", "crates/kage-ui", "crates/kage-web"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 
 [profile.release]

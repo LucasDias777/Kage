@@ -18,7 +18,11 @@ use windows::Security::Cryptography::Core::{HashAlgorithmNames, HashAlgorithmPro
 use windows::Security::Cryptography::CryptographicBuffer;
 use windows::Storage::Streams::IBuffer;
 use windows::Web::Http::{HttpClient, HttpCompletionOption};
-use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::UI::Shell::{
+    IShellItem, IThumbnailCache, LocalThumbnailCache, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHCreateItemFromParsingName,
+    WTS_FORCEEXTRACTION,
+};
 use windows_core::{Array, HSTRING};
 use windows_future::{AsyncOperationProgressHandler, IAsyncOperationWithProgress};
 
@@ -184,6 +188,27 @@ pub fn clean_leftovers() {
 /// de tarefas continuariam com a logo da versão anterior.
 pub fn refresh_icons() {
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    std::thread::spawn(|| {
+        // O Windows ainda está relendo os ícones; antes disso, a miniatura sairia com o velho.
+        std::thread::sleep(Duration::from_secs(2));
+        let _ = redraw_in_start_menu();
+    });
+}
+
+/// A lista de aplicativos do Menu Iniciar tem uma miniatura à parte, guardada no disco, que o aviso não
+/// alcança. Sem atalho no Iniciar, o Kage não está nela e não há o que refazer.
+fn redraw_in_start_menu() -> windows_core::Result<()> {
+    let exe = std::env::current_exe()?;
+    let name = HSTRING::from(format!(r"shell:AppsFolder\{}", exe.display()));
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let app: IShellItem = SHCreateItemFromParsingName(&name, None)?;
+        let cache: IThumbnailCache = CoCreateInstance(&LocalThumbnailCache, None, CLSCTX_INPROC_SERVER)?;
+        for size in [16, 32, 48, 96, 256] {
+            cache.GetThumbnail(&app, size, WTS_FORCEEXTRACTION, None, None, None)?;
+        }
+    }
+    Ok(())
 }
 
 /// Um `kage.exe` antigo ainda está aberto: o arquivo dele não sai da pasta.
