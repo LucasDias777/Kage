@@ -12,6 +12,13 @@ export component Icon inherits Image {
     accessible-role: none;
 }
 
+// No lugar da foto de uma página que ainda não tem uma. A cor é a do fundo das prévias, escuro nos dois temas.
+export component PageMark inherits Icon {
+    in property <int> page;
+    source: root.page == 2 ? @image-url("icons/monitor-play.svg") : @image-url("icons/globe.svg");
+    colorize: #8f8f8f;
+}
+
 export component IconButton inherits Rectangle {
     in property <image> icon;
     in property <string> tip;
@@ -159,6 +166,12 @@ export component TextBox inherits Rectangle {
     callback accepted(string);
     // O campo soltou o teclado porque clicaram fora dele.
     callback left();
+    // Cola no lugar do que estiver escrito, com o teclado noutro ponto da tela.
+    public function paste() {
+        input.focus();
+        input.select-all();
+        input.paste();
+    }
     property <int> presses: Pointer.presses;
     changed presses => {
         if Pointer.x < self.absolute-position.x || Pointer.x > self.absolute-position.x + self.width || Pointer.y < self.absolute-position.y || Pointer.y > self.absolute-position.y + self.height {
@@ -181,21 +194,35 @@ export component TextBox inherits Rectangle {
         mouse-cursor: MouseCursor.text;
         clicked => { input.focus(); }
     }
-    input := TextInput {
+    Rectangle {
         x: 11px;
         width: parent.width - 22px - (root.trailing-icon.width > 0 ? 24px : 0px);
-        height: parent.height;
-        vertical-alignment: center;
-        single-line: true;
-        text <=> root.text;
-        input-type: root.input-type;
-        color: Theme.text;
-        font-size: 13px;
-        selection-background-color: Theme.accent;
-        selection-foreground-color: #ffffff;
-        accessible-label: root.placeholder;
-        edited => { root.edited(self.text); }
-        accepted => { root.accepted(self.text); }
+        clip: true;
+        input := TextInput {
+            // Texto maior que o campo (um endereço): anda para o cursor ficar sempre à vista.
+            property <length> shift;
+            x: Math.min(0px, Math.max(parent.width - self.width, self.shift));
+            width: Math.max(parent.width, self.preferred-width + self.text-cursor-width);
+            height: parent.height;
+            vertical-alignment: center;
+            single-line: true;
+            text <=> root.text;
+            input-type: root.input-type;
+            color: Theme.text;
+            font-size: 13px;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: #ffffff;
+            accessible-label: root.placeholder;
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(self.text); }
+            cursor-position-changed(at) => {
+                if at.x + self.shift < 0px {
+                    self.shift = -at.x;
+                } else if at.x + self.shift > parent.width - self.text-cursor-width {
+                    self.shift = parent.width - self.text-cursor-width - at.x;
+                }
+            }
+        }
     }
     if root.text == "": Text {
         x: 11px;
@@ -749,20 +776,6 @@ export component TextButton inherits Rectangle {
     }
 }
 
-export component SoonBadge inherits Rectangle {
-    width: label.preferred-width + 14px;
-    height: 20px;
-    border-radius: 10px;
-    background: Theme.control;
-    border-width: 1px;
-    border-color: Theme.control-stroke;
-    label := Text {
-        text: @tr("Em breve");
-        color: Theme.muted;
-        font-size: 11px;
-    }
-}
-
 export component SectionHeader inherits Text {
     color: Theme.text;
     font-size: 14px;
@@ -785,7 +798,6 @@ export component SettingsCard inherits Rectangle {
     in property <image> icon;
     in property <string> title;
     in property <string> description;
-    in property <bool> soon;
     in property <bool> indent;
     // Outras palavras que também acham este cartão na busca.
     in property <string> keywords;
@@ -809,27 +821,17 @@ export component SettingsCard inherits Rectangle {
                 width: 20px;
                 height: 20px;
                 source: root.icon;
-                colorize: root.soon ? Theme.muted : Theme.text;
             }
         }
         VerticalLayout {
             alignment: center;
             spacing: 1px;
             horizontal-stretch: 1;
-            HorizontalLayout {
-                spacing: 10px;
-                Text {
-                    text: root.title;
-                    color: root.soon ? Theme.secondary : Theme.text;
-                    font-size: 14px;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if root.soon: VerticalLayout {
-                    alignment: center;
-                    SoonBadge { }
-                }
-                Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 14px;
+                overflow: elide;
             }
             if root.description != "": Text {
                 text: root.description;

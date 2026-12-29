@@ -35,6 +35,8 @@ use crate::pause::{Foreground, Snapshot, SystemState, WindowInfo};
 
 static DIRTY: AtomicBool = AtomicBool::new(true);
 static LOCKED: AtomicBool = AtomicBool::new(false);
+static UNLOCKED: AtomicBool = AtomicBool::new(false);
+static RESTART_AFTER_LOCK: AtomicBool = AtomicBool::new(false);
 static DISPLAY_CHANGED: AtomicBool = AtomicBool::new(false);
 static RELOAD: AtomicBool = AtomicBool::new(false);
 static QUIT: AtomicBool = AtomicBool::new(false);
@@ -49,6 +51,16 @@ pub fn note_explorer_restart() {
 /// Se o Explorer reiniciou desde a última consulta.
 pub fn take_explorer_restart() -> bool {
     EXPLORER_RESTARTED.swap(false, Ordering::SeqCst)
+}
+
+/// "Reiniciar ao desbloquear", da janela do Kage.
+pub fn set_restart_after_lock(on: bool) {
+    RESTART_AFTER_LOCK.store(on, Ordering::SeqCst);
+}
+
+/// Se o computador foi desbloqueado desde a última consulta e os wallpapers devem recomeçar.
+pub fn take_restart() -> bool {
+    UNLOCKED.swap(false, Ordering::SeqCst) && RESTART_AFTER_LOCK.load(Ordering::SeqCst)
 }
 
 /// A janela do Kage salvou a configuração e pediu para recarregar.
@@ -157,6 +169,8 @@ pub struct Watcher {
     last_snapshot: Option<Instant>,
     last_probe: Instant,
     probed: (isize, RECT, bool),
+    /// O programa em foco ocupava a tela inteira na última foto.
+    fullscreen: bool,
 }
 
 impl Watcher {
@@ -184,6 +198,7 @@ impl Watcher {
             last_snapshot: None,
             last_probe: Instant::now(),
             probed: (0, RECT::default(), false),
+            fullscreen: false,
         })
     }
 
@@ -228,7 +243,14 @@ impl Watcher {
             let _ = EnumWindows(Some(collect_window), LPARAM(&mut ctx as *mut EnumContext as isize));
         }
 
-        Snapshot { windows: ctx.windows, foreground: self.foreground(), system: system_state() }
+        let foreground = self.foreground();
+        self.fullscreen = foreground.as_ref().is_some_and(|f| f.fullscreen);
+        Snapshot { windows: ctx.windows, foreground, system: system_state() }
+    }
+
+    /// Há um programa em tela cheia na frente, qualquer que seja a regra dele.
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen
     }
 
     fn foreground(&self) -> Option<Foreground> {
@@ -254,11 +276,8 @@ impl Watcher {
                 && bounds.top <= monitor.top
                 && bounds.right >= monitor.right
                 && bounds.bottom >= monitor.bottom;
-            let exclusive = SHQueryUserNotificationState()
-                .map(|s| s.0 == QUNS_RUNNING_D3D_FULL_SCREEN || s.0 == QUNS_PRESENTATION_MODE)
-                .unwrap_or(false);
             let exe = if self.need_exe { process_name(pid) } else { String::new() };
-            Some(Foreground { window: WindowInfo { bounds, exe }, fullscreen: covers_monitor || exclusive })
+            Some(Foreground { window: WindowInfo { bounds, exe }, fullscreen: covers_monitor || is_presenting() })
         }
     }
 }
@@ -391,7 +410,10 @@ unsafe extern "system" fn system_events_proc(hwnd: HWND, msg: u32, wparam: WPARA
         WM_WTSSESSION_CHANGE => {
             match wparam.0 {
                 WTS_SESSION_LOCK => LOCKED.store(true, Ordering::SeqCst),
-                WTS_SESSION_UNLOCK => LOCKED.store(false, Ordering::SeqCst),
+                WTS_SESSION_UNLOCK => {
+                    LOCKED.store(false, Ordering::SeqCst);
+                    UNLOCKED.store(true, Ordering::SeqCst);
+                }
                 _ => {}
             }
             DIRTY.store(true, Ordering::SeqCst);
@@ -412,7 +434,13 @@ unsafe extern "system" fn system_events_proc(hwnd: HWND, msg: u32, wparam: WPARA
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-fn system_state() -> SystemState {
+/// Jogo em tela cheia exclusiva ou modo apresentação.
+pub fn is_presenting() -> bool {
+    unsafe { SHQueryUserNotificationState() }
+        .is_ok_and(|s| s.0 == QUNS_RUNNING_D3D_FULL_SCREEN || s.0 == QUNS_PRESENTATION_MODE)
+}
+
+pub fn system_state() -> SystemState {
     let mut power = SYSTEM_POWER_STATUS::default();
     let has_power = unsafe { GetSystemPowerStatus(&mut power) }.is_ok();
     SystemState {
@@ -482,5 +510,21 @@ fn process_name(pid: u32) -> String {
         }
         let path = String::from_utf16_lossy(&buffer[..len as usize]);
         path.rsplit('\\').next().unwrap_or_default().to_ascii_lowercase()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unlocking_restarts_once_and_only_when_asked() {
+        UNLOCKED.store(true, Ordering::SeqCst);
+        assert!(!take_restart(), "opção desligada: segue de onde parou");
+        set_restart_after_lock(true);
+        assert!(!take_restart(), "ligar a opção não vale para um desbloqueio que já passou");
+        UNLOCKED.store(true, Ordering::SeqCst);
+        assert!(take_restart());
+        assert!(!take_restart(), "um desbloqueio, um recomeço");
     }
 }

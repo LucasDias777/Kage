@@ -1,12 +1,55 @@
 //! As novidades de cada versão. O texto em português é o de `kage-ui/src/notes.rs`.
 
 pub const TEXTS: &[crate::Row] = &[
+    ("29 de dezembro de 2026", "December 29, 2026", "29 de diciembre de 2026"),
     ("28 de dezembro de 2026", "December 28, 2026", "28 de diciembre de 2026"),
     ("24 de dezembro de 2026", "December 24, 2026", "24 de diciembre de 2026"),
     ("20 de dezembro de 2026", "December 20, 2026", "20 de diciembre de 2026"),
     ("25 de novembro de 2026", "November 25, 2026", "25 de noviembre de 2026"),
     ("22 de novembro de 2026", "November 22, 2026", "22 de noviembre de 2026"),
     ("14 de novembro de 2026", "November 14, 2026", "14 de noviembre de 2026"),
+    // 0.8.0
+    ("Páginas da web, protetor de tela e barra de tarefas", "Web pages, screen saver and taskbar", "Páginas web, protector de pantalla y barra de tareas"),
+    (
+        "Páginas da web e vídeos do YouTube como wallpaper: cole o endereço em Adicionar. Entram na biblioteca com foto e nome, e funcionam com vários monitores, carrossel, volume e brilho. Param quando um jogo cobre a tela.",
+        "Web pages and YouTube videos as wallpaper: paste the address in Add. They join the library with a picture and a name, and work with several monitors, the carousel, volume and brightness. They stop when a game covers the screen.",
+        "Páginas web y vídeos de YouTube como wallpaper: pega la dirección en Añadir. Entran en la biblioteca con foto y nombre, y funcionan con varios monitores, carrusel, volumen y brillo. Se detienen cuando un juego cubre la pantalla.",
+    ),
+    (
+        "Aba Barra de tarefas: transparente, desfocada, acrílica ou de uma cor, com uma aparência para cada situação, como janela aberta, menu Iniciar e pesquisa. Aceita regras por programa e uma configuração por monitor.",
+        "Taskbar tab: transparent, blurred, acrylic or a solid color, with a look for each situation, such as an open window, the Start menu and search. It takes rules per program and settings per monitor.",
+        "Pestaña Barra de tareas: transparente, desenfocada, acrílica o de un color, con un aspecto para cada situación, como ventana abierta, menú Inicio y búsqueda. Acepta reglas por programa y una configuración por monitor.",
+    ),
+    (
+        "Protetor de tela: depois do tempo que você escolher sem mexer no computador, o wallpaper cobre todos os monitores. Dá para a tela escurecer aos poucos antes e para o Windows pedir a senha na volta.",
+        "Screen saver: after the time you choose without touching the computer, the wallpaper covers every monitor. The screen can darken slowly first, and Windows can ask for the password when you come back.",
+        "Protector de pantalla: tras el tiempo que elijas sin tocar el ordenador, el wallpaper cubre todos los monitores. La pantalla puede oscurecerse poco a poco antes, y Windows puede pedir la contraseña al volver.",
+    ),
+    (
+        "Som dos wallpapers: um volume para todos, em Configurações › Geral. Começa mudo.",
+        "Wallpaper sound: one volume for all of them, in Settings › General. It starts muted.",
+        "Sonido de los wallpapers: un volumen para todos, en Configuración › General. Empieza en silencio.",
+    ),
+    (
+        "Imagem da Área de Trabalho: um quadro do wallpaper vira o papel de parede do Windows, que é o que aparece com o Kage fechado. Desligar devolve o que você tinha.",
+        "Desktop image: a frame of the wallpaper becomes the Windows background, which is what shows with Kage closed. Turning it off brings back what you had.",
+        "Imagen del escritorio: un fotograma del wallpaper pasa a ser el fondo de Windows, que es lo que se ve con Kage cerrado. Al desactivarla vuelve lo que tenías.",
+    ),
+    (
+        "Em Desempenho, dá para o vídeo voltar ao começo quando você desbloqueia o computador.",
+        "In Performance, the video can go back to the start when you unlock the computer.",
+        "En Rendimiento, el vídeo puede volver al principio al desbloquear el ordenador.",
+    ),
+    (
+        "Logo nova e cores novas: o modo escuro é um cinza em que os wallpapers escuros não somem no fundo, e o destaque agora é laranja.",
+        "New logo and new colors: dark mode is a gray where dark wallpapers do not fade into the background, and the accent is now orange.",
+        "Logo nuevo y colores nuevos: el modo oscuro es un gris en el que los wallpapers oscuros no se pierden en el fondo, y el color de destaque ahora es naranja.",
+    ),
+    (
+        "Biblioteca e skins em páginas de 30, e telas que abrem na hora mesmo com mil wallpapers.",
+        "Library and skins in pages of 30, and screens that open right away even with a thousand wallpapers.",
+        "Biblioteca y skins en páginas de 30, y pantallas que se abren al instante incluso con mil wallpapers.",
+    ),
     // 0.7.0
     ("30 skins do Kage e três idiomas", "30 Kage skins and three languages", "30 skins de Kage y tres idiomas"),
     (

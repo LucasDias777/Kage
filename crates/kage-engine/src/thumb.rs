@@ -15,9 +15,9 @@ use windows::Win32::Media::MediaFoundation::{
     MF_SOURCE_READERF_ENDOFSTREAM, MFCreateAttributes, MFCreateFile, MFCreateMediaType,
     MFCreateSourceReaderFromByteStream, MFMediaType_Video, MFVideoFormat_RGB32,
 };
-use windows::Win32::System::Com::StructuredStorage::{IPropertyBag2, PROPVARIANT};
-use windows::Win32::System::Variant::VT_I8;
-use windows_core::{Error, GUID, HSTRING, Interface, Result};
+use windows::Win32::System::Com::StructuredStorage::{IPropertyBag2, PROPBAG2, PROPVARIANT};
+use windows::Win32::System::Variant::{VARIANT, VT_I8};
+use windows_core::{Error, GUID, HSTRING, Interface, PWSTR, Result};
 
 const THUMB_WIDTH: u32 = 480;
 /// Posição do quadro: o começo de muitos vídeos é preto.
@@ -30,8 +30,8 @@ pub fn make(wic: &IWICImagingFactory, input: &Path, output: &Path) -> Result<()>
 /// Mesma coisa com a largura escolhida. Com poucos pixels (48), a janela do Kage aumenta a
 /// imagem e ela fica desfocada: é o fundo "Dinâmico" do diálogo Tema.
 pub fn make_sized(wic: &IWICImagingFactory, input: &Path, output: &Path, width: u32) -> Result<()> {
-    unsafe {
-        let source: IWICBitmapSource = match kage_core::kind_of(input) {
+    let source: IWICBitmapSource = unsafe {
+        match kage_core::kind_of(input) {
             Some(MediaKind::Video) => {
                 let (pixels, w, h) = video_frame(input)?;
                 wic.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppBGR, w * 4, &pixels)?.cast()?
@@ -40,24 +40,35 @@ pub fn make_sized(wic: &IWICImagingFactory, input: &Path, output: &Path, width: 
                 .CreateDecoderFromFilename(&HSTRING::from(input.as_os_str()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?
                 .GetFrame(0)?
                 .cast()?,
-        };
+        }
+    };
+    shrink(wic, &source, output, width)
+}
+
+/// A miniatura de uma imagem que já está na memória, em BGRA de cima para baixo (a foto de uma página).
+pub fn make_from_pixels(wic: &IWICImagingFactory, pixels: &[u8], w: u32, h: u32, output: &Path) -> Result<()> {
+    let source = unsafe { wic.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppBGR, w * 4, pixels)? };
+    shrink(wic, &source.cast()?, output, THUMB_WIDTH)
+}
+
+fn shrink(wic: &IWICImagingFactory, source: &IWICBitmapSource, output: &Path, width: u32) -> Result<()> {
+    unsafe {
         let (mut w, mut h) = (0u32, 0u32);
         source.GetSize(&mut w, &mut h)?;
         let thumb_w = width.min(w).max(1);
         let thumb_h = ((h as f64 * thumb_w as f64 / w.max(1) as f64).round() as u32).max(1);
 
         let scaler = wic.CreateBitmapScaler()?;
-        scaler.Initialize(&source, thumb_w, thumb_h, WICBitmapInterpolationModeFant)?;
-        let converter = wic.CreateFormatConverter()?;
-        converter.Initialize(
-            &scaler,
-            &GUID_WICPixelFormat24bppBGR,
-            WICBitmapDitherTypeNone,
-            None::<&IWICPalette>,
-            0.0,
-            WICBitmapPaletteTypeCustom,
-        )?;
-        save_jpeg(wic, &converter.cast()?, thumb_w, thumb_h, output)
+        scaler.Initialize(source, thumb_w, thumb_h, WICBitmapInterpolationModeFant)?;
+        save_jpeg(wic, &scaler.cast()?, thumb_w, thumb_h, None, output)
+    }
+}
+
+/// Grava pixels BGRA (de cima para baixo) num JPEG do mesmo tamanho. `quality` vai de 0 a 1.
+pub fn save_pixels(wic: &IWICImagingFactory, pixels: &[u8], w: u32, h: u32, quality: f32, output: &Path) -> Result<()> {
+    unsafe {
+        let source = wic.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppBGR, w * 4, pixels)?;
+        save_jpeg(wic, &source.cast()?, w, h, Some(quality), output)
     }
 }
 
@@ -119,11 +130,28 @@ fn video_frame(path: &Path) -> Result<(Vec<u8>, u32, u32)> {
     }
 }
 
-fn save_jpeg(wic: &IWICImagingFactory, source: &IWICBitmapSource, w: u32, h: u32, path: &Path) -> Result<()> {
+/// Sem `quality`, a do Windows.
+fn save_jpeg(
+    wic: &IWICImagingFactory,
+    source: &IWICBitmapSource,
+    w: u32,
+    h: u32,
+    quality: Option<f32>,
+    path: &Path,
+) -> Result<()> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     unsafe {
+        let converter = wic.CreateFormatConverter()?;
+        converter.Initialize(
+            source,
+            &GUID_WICPixelFormat24bppBGR,
+            WICBitmapDitherTypeNone,
+            None::<&IWICPalette>,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )?;
         let stream = wic.CreateStream()?;
         stream.InitializeFromFilename(&HSTRING::from(path.as_os_str()), GENERIC_WRITE.0)?;
         let encoder = wic.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
@@ -132,12 +160,56 @@ fn save_jpeg(wic: &IWICImagingFactory, source: &IWICBitmapSource, w: u32, h: u32
         let mut options: Option<IPropertyBag2> = None;
         encoder.CreateNewFrame(&mut frame, &mut options)?;
         let frame = frame.expect("CreateNewFrame sem quadro");
+        if let (Some(quality), Some(options)) = (quality, &options) {
+            let mut name: Vec<u16> = "ImageQuality\0".encode_utf16().collect();
+            let option = PROPBAG2 { pstrName: PWSTR(name.as_mut_ptr()), ..Default::default() };
+            options.Write(1, &option, &VARIANT::from(quality))?;
+        }
         frame.Initialize(options.as_ref())?;
         frame.SetSize(w, h)?;
         let mut format = GUID_WICPixelFormat24bppBGR;
         frame.SetPixelFormat(&mut format)?;
-        frame.WriteSource(source, std::ptr::null())?;
+        frame.WriteSource(&converter, std::ptr::null())?;
         frame.Commit()?;
         encoder.Commit()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Imaging::CLSID_WICImagingFactory;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    };
+
+    #[test]
+    fn pixels_become_a_jpeg_of_the_same_size_and_then_a_thumbnail() {
+        let dir = std::env::temp_dir().join(format!("kage-thumb-{}", std::process::id()));
+        let file = |name: &str| dir.join(name);
+        // Ruído, para a qualidade fazer diferença no tamanho do arquivo.
+        let pixels: Vec<u8> = (0..64 * 32 * 4u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).unwrap();
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
+            save_pixels(&wic, &pixels, 64, 32, 0.95, &file("alta.jpg")).unwrap();
+            save_pixels(&wic, &pixels, 64, 32, 0.3, &file("baixa.jpg")).unwrap();
+            make_sized(&wic, &file("alta.jpg"), &file("mini.jpg"), 16).unwrap();
+            make_from_pixels(&wic, &vec![128; 960 * 540 * 4], 960, 540, &file("pagina.jpg")).unwrap();
+            let size = |name: &str| {
+                let name = HSTRING::from(file(name).as_os_str());
+                let decoder = wic.CreateDecoderFromFilename(&name, None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).unwrap();
+                let (mut w, mut h) = (0, 0);
+                decoder.GetFrame(0).unwrap().GetSize(&mut w, &mut h).unwrap();
+                (w, h)
+            };
+            assert_eq!((size("alta.jpg"), size("mini.jpg")), ((64, 32), (16, 8)));
+            assert_eq!(size("pagina.jpg"), (480, 270), "a foto de uma página, do tamanho das outras miniaturas");
+            drop(wic);
+            CoUninitialize();
+        }
+        let bytes = |name: &str| std::fs::metadata(file(name)).unwrap().len();
+        assert!(bytes("alta.jpg") > bytes("baixa.jpg"), "a qualidade pedida chegou ao JPEG");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

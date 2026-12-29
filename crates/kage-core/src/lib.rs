@@ -10,6 +10,7 @@ pub mod library;
 mod monitor_id;
 pub mod release;
 mod taskbar;
+pub mod web;
 pub mod window;
 
 pub use config::*;

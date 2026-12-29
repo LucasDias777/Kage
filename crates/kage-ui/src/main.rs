@@ -23,6 +23,7 @@ mod skinpack;
 mod startup;
 mod theme;
 mod update;
+mod webpage;
 
 use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex};
@@ -36,12 +37,15 @@ use kage_core::{
     AppAction, AppRule, Arrangement, Backdrop, BarLook, BarRule, BarScene, BarScenes, BarStyle, Config, Fit, Language, Look, MAX_ACTIVE_SKINS, MediaKind, Rule, Scope,
     SideMenu, SkinAnchor, SkinEntry, SkinHover, SkinLayer, Taskbar, ThemeChoice, Wallpaper, WindowBy, WindowMatch, skin_key, t, tf,
 };
+use kage_core::web::{self, Address, Failure};
 use kage_skins::OptionKind;
 use files::{Done, Jobs, Leave};
 use pages::Page;
 use pictures::{Frame, Picture, Pictured};
 use skinlist::{Filter, SkinGroup};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 slint::include_modules!();
@@ -61,7 +65,7 @@ struct State {
     skin_open: Option<String>,
     /// Qual das telas dela está nas configurações.
     skin_instance: usize,
-    /// 0 todos, 1 vídeos, 2 imagens, 3 GIFs.
+    /// 0 todos, 1 vídeos, 2 imagens, 3 GIFs, 4 páginas da web.
     filter: i32,
     search: String,
     /// Página da biblioteca e a das skins, contando de 0.
@@ -77,6 +81,8 @@ struct State {
     jobs: Jobs,
     /// Wallpapers que estão saindo da biblioteca.
     leaving: HashSet<String>,
+    /// Páginas abertas agora para uma foto nova, a pedido.
+    shooting: HashSet<String>,
     /// Skin aberta na visualização: o motor a desenha enquanto isto existir.
     skin_preview: Option<engine::SkinPreview>,
     adding: Adding,
@@ -110,6 +116,8 @@ type Shared = Rc<RefCell<State>>;
 
 /// Opções de "liberar memória quando pausado", na ordem da caixa de seleção.
 const RELEASE_CHOICES: [Option<u64>; 6] = [None, Some(30), Some(60), Some(120), Some(300), Some(600)];
+/// Tempos do protetor de tela, em segundos, na ordem da lista de app.slint.
+const SAVER_TIMES: [Option<u64>; 9] = [None, Some(60), Some(120), Some(180), Some(300), Some(600), Some(900), Some(1800), Some(3600)];
 /// Camadas e "passar o mouse" na ordem das listas da janela.
 const LAYERS: [SkinLayer; 5] = [SkinLayer::Topmost, SkinLayer::Top, SkinLayer::Normal, SkinLayer::Bottom, SkinLayer::Desktop];
 const HOVERS: [SkinHover; 4] = [SkinHover::None, SkinHover::Hide, SkinHover::FadeIn, SkinHover::FadeOut];
@@ -156,6 +164,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = engine::start();
     }
     use_scale(&ui, frame::system_scale());
+    ui.set_web_ready(webpage::is_ready());
     refresh(&ui, &state.borrow());
     spawn_thumbnails(&ui, &state.borrow());
     spawn_skin_previews(&ui, &state.borrow());
@@ -383,7 +392,10 @@ fn adopt_library_files(config: &mut Config) {
     let Ok(entries) = std::fs::read_dir(&library) else { return };
     let before = config.library.len();
     for path in entries.flatten().map(|e| e.path()) {
-        config.add_file(&path);
+        // Um atalho que não é de página não tem o que mostrar.
+        if kage_core::kind_of(&path) != Some(MediaKind::Web) || web::read_shortcut(&path).is_some() {
+            config.add_file(&path);
+        }
     }
     if config.library.len() != before {
         let _ = config.save();
@@ -460,6 +472,7 @@ fn load_state() -> State {
         known_mtime: config_mtime(),
         jobs: Jobs::default(),
         leaving: HashSet::new(),
+        shooting: HashSet::new(),
         skin_preview: None,
         adding: Adding::default(),
         bar_place: 0,
@@ -577,7 +590,7 @@ impl Pictured for WallpaperItem {
 
 impl Pictured for CarouselItem {
     fn same(&self, other: &Self) -> bool {
-        (&self.title, self.picked) == (&other.title, other.picked)
+        (&self.title, self.page, self.picked) == (&other.title, other.page, other.picked)
     }
 
     fn show(&mut self, picture: Picture) {
@@ -695,11 +708,14 @@ fn backdrop_source(s: &State) -> Option<PathBuf> {
     }
 }
 
-fn kind_label(kind: MediaKind) -> &'static str {
-    match kind {
+/// O selo do card.
+fn kind_label(w: &Wallpaper) -> &'static str {
+    match w.kind {
         MediaKind::Video => t("VÍDEO"),
         MediaKind::Image => t("IMAGEM"),
         MediaKind::Gif => "GIF",
+        MediaKind::Web if webpage::index(w) == 2 => "YOUTUBE",
+        MediaKind::Web => "WEB",
     }
 }
 
@@ -708,6 +724,7 @@ fn kind_matches(filter: i32, kind: MediaKind) -> bool {
         1 => kind == MediaKind::Video,
         2 => kind == MediaKind::Image,
         3 => kind == MediaKind::Gif,
+        4 => kind == MediaKind::Web,
         _ => true,
     }
 }
@@ -758,6 +775,7 @@ fn ask_where(ui: &App, s: &mut State, id: &str) {
     s.pending = Some(id.to_string());
     ui.set_pending_title(title_of(s, id).into());
     ui.set_pending_thumb(image_or_empty(thumbnail_path(id)).0);
+    ui.set_pending_page(s.config.wallpaper(id).map_or(0, webpage::index));
     ui.set_use_mode(match s.config.arrangement {
         Arrangement::PerScreen => 0,
         Arrangement::Duplicate => 1,
@@ -900,6 +918,20 @@ fn refresh(ui: &App, s: &State) {
     ui.set_tray_icon(general.tray_icon);
     ui.set_window_opening(general.center_window as i32);
     ui.set_data_path(kage_core::data_dir().display().to_string().into());
+    ui.set_volume(general.volume.min(100).into());
+    ui.set_desktop_picture(general.desktop_picture);
+    ui.set_restart_after_lock(s.config.performance.restart_after_lock);
+    let saver = &s.config.screen_saver;
+    ui.set_saver_time(saver_index(saver.after_secs));
+    ui.set_saver_lock(saver.lock_on_return);
+    ui.set_saver_fade(saver.fade);
+}
+
+/// Posição na lista do tempo do protetor de tela; um valor escrito à mão cai no mais próximo.
+fn saver_index(after: Option<u64>) -> i32 {
+    let Some(secs) = after else { return 0 };
+    let nearest = (1..SAVER_TIMES.len()).min_by_key(|&i| SAVER_TIMES[i].unwrap_or(0).abs_diff(secs));
+    nearest.unwrap_or(0) as i32
 }
 
 /// Troca uma lista da tela só quando ela mudou: lista nova refaz tudo o que a mostra.
@@ -931,7 +963,7 @@ fn show_pages(shown: PageInfo, pages: PageInfo, set: impl FnOnce(PageInfo)) {
 impl MonitorItem {
     fn same(&self, other: &Self) -> bool {
         let place = |m: &Self| (m.number, m.x, m.y, m.w, m.h, m.primary, m.marked, m.has_thumb);
-        let words = |m: &Self| (m.label.clone(), m.wallpaper_id.clone(), m.wallpaper_title.clone());
+        let words = |m: &Self| (m.label.clone(), m.wallpaper_id.clone(), m.wallpaper_title.clone(), m.page);
         place(self) == place(other) && words(self) == words(other) && pictures::same_image(&self.thumb, &other.thumb)
     }
 }
@@ -1003,7 +1035,9 @@ fn refresh_theme(ui: &App, s: &State) {
 /// Os wallpapers que passam pelo filtro e pela busca, em todas as páginas.
 fn found_wallpapers(s: &State) -> Vec<&Wallpaper> {
     let search = search::Query::new(&s.search);
-    s.config.library.iter().filter(|w| kind_matches(s.filter, w.kind) && search.matches(&w.title)).collect()
+    // De uma página o endereço também serve: "youtube", o nome do site.
+    let named = |w: &Wallpaper| search.matches(&w.title) || webpage::address(w).is_some_and(|a| search.matches(&a.url()));
+    s.config.library.iter().filter(|w| kind_matches(s.filter, w.kind) && named(w)).collect()
 }
 
 /// A biblioteca: a página aberta, a barra das páginas e o menu à esquerda.
@@ -1016,7 +1050,8 @@ fn refresh_library(ui: &App, s: &State) {
         let item = WallpaperItem {
             id: w.id.clone().into(),
             title: w.title.clone().into(),
-            kind: kind_label(w.kind).into(),
+            kind: kind_label(w).into(),
+            page: webpage::index(w),
             in_use: used.contains(&w.id),
             ..Default::default()
         };
@@ -1030,6 +1065,7 @@ fn refresh_library(ui: &App, s: &State) {
     ui.set_count_video(count(1));
     ui.set_count_image(count(2));
     ui.set_count_gif(count(3));
+    ui.set_count_web(count(4));
     ui.set_target_label(target_label(s).into());
     ui.set_ask_monitor(cfg.general.ask_monitor);
 }
@@ -1069,6 +1105,7 @@ fn refresh_monitors(ui: &App, s: &State) {
                 primary: m.primary,
                 wallpaper_id: wallpaper.map(|w| w.id.clone()).unwrap_or_default().into(),
                 wallpaper_title: wallpaper.map(|w| w.title.clone()).unwrap_or_else(|| t("Sem wallpaper").into()).into(),
+                page: wallpaper.map_or(0, webpage::index),
                 thumb,
                 has_thumb,
                 marked: marked.iter().any(|d| d.eq_ignore_ascii_case(&m.device)),
@@ -1108,7 +1145,8 @@ fn refresh_carousel(ui: &App, s: &State) {
     ui.set_carousel_picked(cfg.library.iter().filter(|w| c.chosen.contains(&w.id)).count() as i32);
     if ui.get_dialog() == CAROUSEL_DIALOG {
         let list = cfg.library.iter().map(|w| {
-            let item = CarouselItem { title: w.title.clone().into(), picked: c.chosen.contains(&w.id), ..Default::default() };
+            let (title, page) = (w.title.clone().into(), webpage::index(w));
+            let item = CarouselItem { title, page, picked: c.chosen.contains(&w.id), ..Default::default() };
             (thumbnail_file(&w.id), item)
         });
         pictures::show(&ui.get_carousel_items(), Frame::Pick, list, |list| ui.set_carousel_items(list));
@@ -1335,6 +1373,10 @@ fn update_bar_status(ui: &App) {
 
 fn update_engine_status(ui: &App) {
     update_bar_status(ui);
+    // O que falta para as páginas pode ter sido instalado com a janela aberta.
+    if ui.get_settings_open() || ui.get_dialog() == 1 {
+        ui.set_web_ready(webpage::is_ready());
+    }
     // A pessoa pode ter mudado na lista do Windows.
     if ui.get_settings_open() || ui.get_tab() == 2 {
         ui.set_start_with_windows(startup::is_enabled(&engine::exe_path()));
@@ -1603,9 +1645,15 @@ fn thumbnail_draft(w: &Wallpaper) -> Draft {
     Draft::new(thumbnail_file(&w.id), move |out| engine::make_thumbnail(&input, out))
 }
 
-/// Gera as miniaturas que faltam (o motor faz o trabalho).
+/// Gera as miniaturas que faltam (o motor faz o trabalho). As das páginas vão em outra fila: sem internet
+/// cada uma espera um bom tempo, e as dos arquivos não podem ficar atrás delas.
 fn spawn_thumbnails(ui: &App, s: &State) {
-    spawn_drafts(ui, s.config.library.iter().map(thumbnail_draft).collect());
+    let (pages, files): (Vec<&Wallpaper>, Vec<&Wallpaper>) = s.config.library.iter().partition(|w| w.kind == MediaKind::Web);
+    spawn_drafts(ui, files.into_iter().map(thumbnail_draft).collect());
+    if !pages.is_empty() && webpage::is_ready() {
+        let pages = pages.into_iter().map(|w| (w.id.clone(), w.path.clone())).collect();
+        s.jobs.shoot_pages(pages, false, files_notifier(ui));
+    }
 }
 
 /// Prévia de cada skin, desenhada pelo motor; refeita quando o .ini muda.
@@ -1620,7 +1668,11 @@ fn spawn_skin_previews(ui: &App, s: &State) {
 
 /// Versão desfocada do fundo atual e miniaturas das imagens de fundo, se faltarem.
 fn spawn_backdrop(ui: &App, s: &State) {
-    let blurred = backdrop_source(s).map(|source| Draft::new(blurred_path(&source), move |out| engine::make_blurred(&source, out)));
+    let blurred = backdrop_source(s).map(|source| {
+        // A foto de uma página pode ser refeita, e o fundo vai atrás.
+        let photo = Some(source.clone());
+        Draft { source: photo, ..Draft::new(blurred_path(&source), move |out| engine::make_blurred(&source, out)) }
+    });
     let small = s.config.general.backdrops.iter().map(|path| {
         let input = path.clone();
         Draft::new(small_path(path), move |out| engine::make_thumbnail(&input, out))
@@ -1631,10 +1683,12 @@ fn spawn_backdrop(ui: &App, s: &State) {
 /// O wallpaper por trás da prévia da barra: um quadro grande e o desfocado.
 fn spawn_bar_pictures(ui: &App, s: &State) {
     let Some(w) = bar_wallpaper(s).and_then(|id| s.config.wallpaper(&id)) else { return };
-    let (wallpaper, picture) = (w.path.clone(), bar::picture_path(&w.id));
+    // De uma página serve a miniatura: abri-la outra vez só para isto pesaria.
+    let photo = Some(thumbnail_file(&w.id)).filter(|_| w.kind == MediaKind::Web);
+    let (wallpaper, picture) = (photo.clone().unwrap_or_else(|| w.path.clone()), bar::picture_path(&w.id));
     // A desfocada sai por último: existindo ela, a outra também existe.
     let draft = Draft::new(bar::blur_path(&w.id), move |blurred| bar::make_pictures(&wallpaper, &picture, blurred));
-    spawn_drafts(ui, vec![draft]);
+    spawn_drafts(ui, vec![Draft { source: photo, ..draft }]);
 }
 
 /// Avisa a janela, de outra thread, que há resultado no canal dos arquivos.
@@ -1669,7 +1723,9 @@ fn file_over(ui: &App, state: &Shared, path: &Path) {
         _ => return,
     };
     let Ok(mut s) = state.try_borrow_mut() else { return };
-    let ready = matches!(ui.get_add_step(), CHOOSING | FINISHED) || s.adding.running == 0 && s.adding.pack.is_none();
+    // Com uma página ainda abrindo, outros arquivos entram na mesma lista.
+    let joins = ui.get_add_step() == WORKING && ui.get_add_kind() == 0 && kind == 0;
+    let ready = joins || matches!(ui.get_add_step(), CHOOSING | FINISHED) || s.adding.running == 0 && s.adding.pack.is_none();
     if !matches!(ui.get_dialog(), 0 | 1) || ui.get_add_busy() || !ready || ui.get_add_step() == FILE_OVER {
         return;
     }
@@ -1684,11 +1740,17 @@ fn file_over(ui: &App, state: &Shared, path: &Path) {
 /// O arquivo saiu de cima sem ser solto.
 fn file_gone(ui: &App, state: &Shared) {
     if ui.get_add_step() == FILE_OVER {
-        ui.set_add_step(CHOOSING);
+        back_to_the_list(ui, state);
         if state.borrow().adding.opened_by_hover {
             ui.set_dialog(0);
         }
     }
+}
+
+/// O passo do modal sem nenhum arquivo por cima: a lista do que está entrando, se há, ou a escolha.
+fn back_to_the_list(ui: &App, state: &Shared) {
+    let working = state.borrow().adding.running > 0 && ui.get_add_kind() == 0;
+    ui.set_add_step(if working { WORKING } else { CHOOSING });
 }
 
 fn files_dropped(ui: &App, state: &Shared, timer: &Timer) {
@@ -1696,7 +1758,7 @@ fn files_dropped(ui: &App, state: &Shared, timer: &Timer) {
     if ui.get_add_step() != FILE_OVER {
         return;
     }
-    ui.set_add_step(CHOOSING);
+    back_to_the_list(ui, state);
     if ui.get_add_kind() == 1 {
         match files.into_iter().find(|f| skinpack::is_pack(f) || f.is_dir()) {
             Some(pack) => open_pack(ui, state, pack),
@@ -1711,11 +1773,12 @@ fn files_dropped(ui: &App, state: &Shared, timer: &Timer) {
     add_paths(ui, state, timer, media);
 }
 
-/// Vídeos, imagens e GIFs de uma pasta, em ordem.
+/// Vídeos, imagens e GIFs de uma pasta, em ordem. Atalho de página, não: em pasta baixada ele costuma ser
+/// propaganda do site.
 fn media_in(folder: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
-        .map(|entries| entries.flatten().map(|e| e.path()).filter(|p| kage_core::kind_of(p).is_some()).collect())
-        .unwrap_or_default();
+    let is_file = |p: &PathBuf| kage_core::kind_of(p).is_some_and(|k| k != MediaKind::Web);
+    let mut files: Vec<PathBuf> =
+        std::fs::read_dir(folder).map(|entries| entries.flatten().map(|e| e.path()).filter(is_file).collect()).unwrap_or_default();
     files.sort();
     files
 }
@@ -1729,6 +1792,8 @@ fn reset_adding(ui: &App, state: &Shared) {
         s.adding.rows.set_vec(Vec::new());
         s.adding.ids.clear();
     }
+    ui.set_page_address("".into());
+    ui.set_page_warning("".into());
     ui.set_add_step(CHOOSING);
 }
 
@@ -1789,45 +1854,128 @@ fn refresh_adding(ui: &App, s: &State) {
 /// Leva os arquivos escolhidos para a pasta do Kage; cada um aparece na biblioteca ao chegar.
 fn add_paths(ui: &App, state: &Shared, timer: &Timer, mut files: Vec<PathBuf>) {
     files.retain(|f| kage_core::kind_of(f).is_some());
+    let (shortcuts, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| kage_core::kind_of(f) == Some(MediaKind::Web));
+    let refused = if shortcuts.is_empty() { t("Nenhum vídeo, imagem ou GIF para adicionar") } else { add_shortcuts(ui, state, &shortcuts) };
+    if !refused.is_empty() && (files.is_empty() || !shortcuts.is_empty()) {
+        show_toast(ui, timer, refused);
+    }
     if files.is_empty() {
-        show_toast(ui, timer, t("Nenhum vídeo, imagem ou GIF para adicionar"));
         return;
     }
+    let rows = files.iter().map(|file| {
+        let kind = kage_core::kind_of(file).unwrap_or(MediaKind::Video);
+        let size = std::fs::metadata(file).map(|m| size_label(m.len())).unwrap_or_default();
+        AddItem {
+            file: file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().into(),
+            note: format!("{} · {size}", kind_name(kind, 0)).into(),
+            kind: match kind {
+                MediaKind::Image => 1,
+                MediaKind::Gif => 2,
+                _ => 0,
+            },
+            ..Default::default()
+        }
+    });
+    let first = open_rows(ui, state, rows.collect());
+    state.borrow().jobs.add(files, first, files_notifier(ui));
+}
+
+/// Põe as páginas na biblioteca: o Kage guarda o endereço e o motor as abre uma vez, para a foto e o título.
+fn add_pages(ui: &App, state: &Shared, pages: Vec<Address>) {
+    let rows = pages.iter().map(|address| {
+        let page = webpage::address_index(address);
+        AddItem { file: webpage::shown(address).into(), note: kind_name(MediaKind::Web, page).into(), page, ..Default::default() }
+    });
+    let first = open_rows(ui, state, rows.collect());
+    state.borrow().jobs.add_pages(pages, first, files_notifier(ui));
+}
+
+/// Atalhos de página soltos na janela: só o endereço entra, e o arquivo da pessoa fica onde está. Devolve por
+/// que nenhum entrou, ou vazio.
+fn add_shortcuts(ui: &App, state: &Shared, files: &[PathBuf]) -> &'static str {
+    if !webpage::is_ready() {
+        return webpage::problem(Failure::NoRuntime);
+    }
+    let (mut pages, mut refused) = (Vec::new(), "");
+    for file in files {
+        match web::read_shortcut(file) {
+            None => refused = t("Esse atalho não é de uma página da internet"),
+            Some(address) if pages.contains(&address) => {}
+            Some(address) if has_page(&state.borrow(), &address) => refused = t("Essa página já está na sua biblioteca"),
+            Some(address) => pages.push(address),
+        }
+    }
+    if pages.is_empty() {
+        return refused;
+    }
+    add_pages(ui, state, pages);
+    ""
+}
+
+fn has_page(s: &State, address: &Address) -> bool {
+    s.config.library.iter().any(|w| webpage::address(w).as_ref() == Some(address))
+}
+
+/// Mostra no modal o que está entrando. Devolve o número da primeira linha.
+fn open_rows(ui: &App, state: &Shared, rows: Vec<AddItem>) -> usize {
     if state.borrow().adding.running == 0 {
         reset_adding(ui, state);
     }
     let mut s = state.borrow_mut();
     let first = s.adding.ids.len();
-    for file in &files {
-        let kind = kage_core::kind_of(file).unwrap_or(MediaKind::Video);
-        let size = std::fs::metadata(file).map(|m| size_label(m.len())).unwrap_or_default();
-        s.adding.rows.push(AddItem {
-            file: file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().into(),
-            note: format!("{} · {size}", kind_name(kind)).into(),
-            kind: match kind {
-                MediaKind::Video => 0,
-                MediaKind::Image => 1,
-                MediaKind::Gif => 2,
-            },
-            ..Default::default()
-        });
+    for row in rows {
+        s.adding.rows.push(row);
         s.adding.ids.push(None);
     }
     s.adding.running += 1;
     ui.set_add_items(ModelRc::from(s.adding.rows.clone()));
-    s.jobs.add(files, first, files_notifier(ui));
-    drop(s);
     ui.set_add_kind(0);
     ui.set_add_step(WORKING);
     ui.set_dialog(1);
+    first
 }
 
-fn kind_name(kind: MediaKind) -> &'static str {
+/// `page`: qual das páginas é (veja [`webpage::index`]).
+fn kind_name(kind: MediaKind, page: i32) -> &'static str {
     match kind {
         MediaKind::Video => t("Vídeo"),
         MediaKind::Image => t("Imagem"),
         MediaKind::Gif => "GIF",
+        MediaKind::Web if page == 2 => t("Vídeo do YouTube"),
+        MediaKind::Web => t("Página da web"),
     }
+}
+
+/// O arquivo ou a página acabou de entrar na lista: grava, mostra a página da grade onde ele ficou e termina a
+/// linha dele no modal, com o que `tell` tiver a dizer.
+fn settle_row(ui: &App, s: &mut State, timer: &Timer, row: usize, path: &Path, tell: impl FnOnce(&mut AddItem)) -> Option<Wallpaper> {
+    // O arquivo já mudou de pasta: grava logo onde ele está.
+    if let Err(e) = save(s) {
+        show_toast(ui, timer, &tf("Não salvou: {}", &[&e]));
+    }
+    let w = s.config.library.iter().find(|w| w.path == path).cloned()?;
+    let mut item = s.adding.rows.row_data(row)?;
+    (item.state, item.progress, item.name) = (2, 1.0, w.title.clone().into());
+    tell(&mut item);
+    s.adding.rows.set_row_data(row, item);
+    s.adding.ids[row] = Some(w.id.clone());
+    // Entra no fim da biblioteca: a página aberta passa a ser a dele. Com o modal já fechado a pessoa está
+    // noutra coisa, e a grade não pode pular debaixo do mouse.
+    if ui.get_dialog() == 1
+        && let Some(place) = found_wallpapers(s).iter().position(|f| f.id == w.id) {
+        s.page = place / pages::PER_PAGE;
+    }
+    Some(w)
+}
+
+/// A página se chama como o título dela, se ainda não ganhou outro nome. Devolve se mudou.
+fn name_page(config: &mut Config, id: &str, title: &str) -> bool {
+    let Some(w) = config.library.iter_mut().find(|w| w.id == id) else { return false };
+    let Some(address) = webpage::address(w).filter(|a| w.title == kage_core::address_name(a)) else { return false };
+    let title = kage_core::page_title(title, &address);
+    let changed = w.title != title;
+    w.title = title;
+    changed
 }
 
 /// Tira o wallpaper da tela, se estiver em alguma, e depois da biblioteca. Ele só some da lista
@@ -1871,26 +2019,77 @@ fn files_done(ui: &App, state: &Shared, timer: &Timer) {
                             s.config.add_file(&path);
                         }
                     }
-                    // O arquivo já mudou de pasta: grava logo onde ele está.
-                    if let Err(e) = save(&mut s) {
-                        show_toast(ui, timer, &tf("Não salvou: {}", &[&e]));
-                    }
-                    let wallpaper = s.config.library.iter().find(|w| w.path == path).cloned();
-                    if let (Some(w), Some(mut item)) = (wallpaper, s.adding.rows.row_data(row)) {
-                        (item.state, item.progress, item.name) = (2, 1.0, w.title.clone().into());
+                    let entered = settle_row(ui, &mut s, timer, row, &path, |item| {
                         if stayed {
                             item.note = t("Em uso: ficou na pasta de origem").into();
                         }
-                        s.adding.rows.set_row_data(row, item);
-                        s.adding.ids[row] = Some(w.id.clone());
-                        // Entra no fim da biblioteca: a página aberta passa a ser a dele.
-                        if let Some(place) = found_wallpapers(&s).iter().position(|f| f.id == w.id) {
-                            s.page = place / pages::PER_PAGE;
-                        }
+                    });
+                    if let Some(w) = entered {
                         spawn_drafts(ui, vec![thumbnail_draft(&w)]);
                     }
                 }
                 refresh(ui, &state.borrow());
+            }
+            Done::OpeningPage { row } => {
+                let s = state.borrow();
+                if let Some(mut item) = s.adding.rows.row_data(row) {
+                    item.state = 1;
+                    s.adding.rows.set_row_data(row, item);
+                }
+            }
+            Done::PageAdded { row, path, title } => {
+                {
+                    let mut s = state.borrow_mut();
+                    let id = s.config.add_file(&path).map(|w| w.id.clone());
+                    if let (Some(id), Some(title)) = (id, &title) {
+                        name_page(&mut s.config, &id, title);
+                    }
+                    settle_row(ui, &mut s, timer, row, &path, |item| {
+                        if title.is_none() {
+                            item.problem = t("Entrou sem foto: a página não abriu agora.").into();
+                        }
+                    });
+                }
+                refresh(ui, &state.borrow());
+            }
+            Done::PageRefused { row, reason } => {
+                let s = state.borrow();
+                if let Some(mut item) = s.adding.rows.row_data(row) {
+                    (item.state, item.problem) = (3, reason.as_str().into());
+                    s.adding.rows.set_row_data(row, item);
+                }
+                // Com o modal aberto, o motivo está na linha dela.
+                if ui.get_dialog() != 1 {
+                    show_toast(ui, timer, &reason);
+                }
+            }
+            Done::PageShot { id, asked, shot } => {
+                let mut s = state.borrow_mut();
+                s.shooting.remove(&id);
+                // Saiu da biblioteca enquanto abria.
+                if s.config.wallpaper(&id).is_none() {
+                    let _ = std::fs::remove_file(thumbnail_file(&id));
+                    continue;
+                }
+                match shot {
+                    Ok(title) => {
+                        let renamed = name_page(&mut s.config, &id, &title);
+                        drop(s);
+                        pictures::changed(&thumbnail_file(&id));
+                        if renamed {
+                            save_only(ui, state, timer, "");
+                        } else {
+                            refresh(ui, &state.borrow());
+                        }
+                        spawn_backdrop(ui, &state.borrow());
+                    }
+                    Err(why) if asked => show_toast(ui, timer, webpage::problem(why)),
+                    Err(_) => {}
+                }
+            }
+            Done::PagesCleared(done) => {
+                ui.set_clearing_pages(false);
+                show_toast(ui, timer, if done { t("Dados das páginas apagados") } else { t("Uma página ainda está aberta. Tente de novo daqui a pouco.") });
             }
             Done::AddFinished { added, kept } => {
                 let running = {
@@ -1899,10 +2098,11 @@ fn files_done(ui: &App, state: &Shared, timer: &Timer) {
                     s.adding.running
                 };
                 if running == 0 && ui.get_add_step() == WORKING && ui.get_add_kind() == 0 {
+                    ui.set_add_entered(state.borrow().adding.ids.iter().flatten().count() as i32);
                     ui.set_add_step(FINISHED);
                 }
                 // Com o modal fechado, um aviso no canto conta que acabou.
-                if ui.get_dialog() != 1 {
+                if ui.get_dialog() != 1 && added > 0 {
                     let note = match kept {
                         0 => t("Clique num deles para aplicar.").to_string(),
                         n => tf("{} não pôde sair da pasta de origem e ficou nela.", &[&n]),
@@ -1989,6 +2189,12 @@ fn open_in_explorer(path: &Path, select: bool) {
         command.arg(path);
     }
     let _ = command.spawn();
+}
+
+/// Abre um endereço no navegador da pessoa.
+fn open_address(url: &str) {
+    let url = windows_core::HSTRING::from(url);
+    unsafe { ShellExecuteW(None, windows_core::w!("open"), &url, None, None, SW_SHOWNORMAL) };
 }
 
 fn size_label(bytes: u64) -> String {
@@ -2130,6 +2336,21 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
 
     handler!(on_add_again, |ui, state, timer| {
         reset_adding(&ui, &state);
+    });
+
+    handler!(on_add_page, |ui, state, timer, text: SharedString| {
+        if text.trim().is_empty() {
+            return;
+        }
+        match Address::parse(&text) {
+            None => ui.set_page_warning(t("Esse endereço não é de uma página. Confira e tente de novo.").into()),
+            Some(address) if has_page(&state.borrow(), &address) => ui.set_page_warning(t("Essa página já está na sua biblioteca").into()),
+            Some(address) => add_pages(&ui, &state, vec![address]),
+        }
+    });
+
+    handler!(on_install_web, |ui, state, timer| {
+        open_address(webpage::INSTALLER);
     });
 
     handler!(on_rename_added, |ui, state, timer, row: i32, text: SharedString| {
@@ -2343,14 +2564,9 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         let Some(w) = s.config.wallpaper(&id) else { return };
         let (thumb, has_thumb) = thumbnail(w);
         ui.set_about_title(w.title.clone().into());
-        ui.set_about_kind(
-            match w.kind {
-                MediaKind::Video => t("Vídeo"),
-                MediaKind::Image => t("Imagem"),
-                MediaKind::Gif => "GIF",
-            }
-            .into(),
-        );
+        ui.set_about_kind(kind_name(w.kind, webpage::index(w)).into());
+        ui.set_about_page(webpage::index(w));
+        ui.set_about_address(webpage::address(w).map(|a| webpage::shown(&a)).unwrap_or_default().into());
         let size = std::fs::metadata(&w.path).map(|m| size_label(m.len())).unwrap_or_else(|_| t("arquivo não encontrado").into());
         ui.set_about_size(size.into());
         ui.set_about_path(w.path.display().to_string().into());
@@ -2360,7 +2576,11 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
     });
 
     handler!(on_preview_wallpaper, |ui, state, timer, id: SharedString| {
-        match state.borrow().config.wallpaper(&id).map(|w| w.path.clone()) {
+        let s = state.borrow();
+        let w = s.config.wallpaper(&id);
+        match w.map(|w| w.path.clone()) {
+            // A página abre pelo endereço que o Kage leu e conferiu, e não pelo arquivo.
+            Some(path) if path.exists() && let Some(address) = w.and_then(webpage::address) => open_address(&address.url()),
             // Abre no programa padrão do Windows para esse tipo de arquivo.
             Some(path) if path.exists() => open_in_explorer(&path, false),
             _ => show_toast(&ui, &timer, t("O arquivo não está mais nesse lugar")),
@@ -2376,7 +2596,9 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         ui.set_look_brightness(w.look.brightness);
         ui.set_look_contrast(w.look.contrast);
         ui.set_look_saturation(w.look.saturation);
-        ui.set_look_moves(w.kind != MediaKind::Image);
+        ui.set_about_page(webpage::index(&w));
+        // A velocidade é do vídeo e do GIF; de uma página qualquer, ninguém a muda.
+        ui.set_look_moves(w.kind != MediaKind::Image && webpage::index(&w) != 1);
         ui.set_dialog(5);
     });
 
@@ -2430,6 +2652,29 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         match std::fs::copy(&path, &target) {
             Ok(_) => show_toast(&ui, &timer, &tf("Cópia salva em {}", &[&target.display()])),
             Err(e) => show_toast(&ui, &timer, &tf("Não copiou: {}", &[&e])),
+        }
+    });
+
+    handler!(on_copy_address, |ui, state, timer, id: SharedString| {
+        let Some(address) = state.borrow().config.wallpaper(&id).and_then(webpage::address) else { return };
+        let copied = arboard::Clipboard::new().and_then(|mut c| c.set_text(address.url())).is_ok();
+        show_toast(&ui, &timer, if copied { t("Endereço copiado") } else { t("Não copiou: outro programa está usando a área de transferência") });
+    });
+
+    handler!(on_shoot_wallpaper, |ui, state, timer, id: SharedString| {
+        if !webpage::is_ready() {
+            show_toast(&ui, &timer, webpage::problem(Failure::NoRuntime));
+            return;
+        }
+        let mut s = state.borrow_mut();
+        let Some(path) = s.config.wallpaper(&id).map(|w| w.path.clone()) else { return };
+        if !path.exists() {
+            show_toast(&ui, &timer, t("O arquivo não está mais nesse lugar"));
+            return;
+        }
+        if s.shooting.insert(id.to_string()) {
+            s.jobs.shoot_pages(vec![(id.to_string(), path)], true, files_notifier(&ui));
+            show_toast(&ui, &timer, t("Abrindo a página para uma foto nova…"));
         }
     });
 
@@ -2570,6 +2815,46 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             }
         }
         commit(&ui, &state, &timer, t("Regra salva"));
+    });
+
+    handler!(on_set_volume, |ui, state, timer, volume: f32| {
+        state.borrow_mut().config.general.volume = volume.round().clamp(0.0, 100.0) as u8;
+        commit(&ui, &state, &timer, "");
+    });
+
+    handler!(on_set_restart_after_lock, |ui, state, timer, on: bool| {
+        state.borrow_mut().config.performance.restart_after_lock = on;
+        commit(&ui, &state, &timer, "");
+    });
+
+    handler!(on_set_desktop_picture, |ui, state, timer, on: bool| {
+        state.borrow_mut().config.general.desktop_picture = on;
+        commit(&ui, &state, &timer, if on { t("O papel de parede do Windows acompanha o wallpaper") } else { t("Seu papel de parede do Windows de volta") });
+    });
+
+    handler!(on_clear_pages, |ui, state, timer| {
+        let s = state.borrow();
+        if used_ids(&s).iter().filter_map(|id| s.config.wallpaper(id)).any(|w| w.kind == MediaKind::Web) {
+            show_toast(&ui, &timer, t("Uma página está na tela. Troque o wallpaper antes de limpar."));
+            return;
+        }
+        ui.set_clearing_pages(true);
+        s.jobs.clear_pages(files_notifier(&ui));
+    });
+
+    handler!(on_set_saver_time, |ui, state, timer, index: i32| {
+        state.borrow_mut().config.screen_saver.after_secs = SAVER_TIMES.get(index.max(0) as usize).copied().flatten();
+        commit(&ui, &state, &timer, "");
+    });
+
+    handler!(on_set_saver_lock, |ui, state, timer, on: bool| {
+        state.borrow_mut().config.screen_saver.lock_on_return = on;
+        commit(&ui, &state, &timer, "");
+    });
+
+    handler!(on_set_saver_fade, |ui, state, timer, on: bool| {
+        state.borrow_mut().config.screen_saver.fade = on;
+        commit(&ui, &state, &timer, "");
     });
 
     handler!(on_set_release, |ui, state, timer, index: i32| {
@@ -3691,6 +3976,12 @@ fn wire_updates(ui: &App, state: &Shared, timer: &Rc<Timer>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_saver_time_lands_on_the_list() {
+        let shown: Vec<i32> = [None, Some(60), Some(3600), Some(5), Some(240), Some(100_000)].map(saver_index).into();
+        assert_eq!(shown, [0, 1, 8, 1, 3, 8], "um valor escrito à mão nunca vira Desligado");
+    }
 
     #[test]
     fn small_shares_keep_one_decimal() {

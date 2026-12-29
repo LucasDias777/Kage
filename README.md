@@ -18,7 +18,7 @@
 <p>
   <img alt="Windows 10 e 11" src="https://img.shields.io/badge/Windows-10_|_11-0078D4?style=for-the-badge" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-CE422B?style=for-the-badge&logo=rust&logoColor=white" />
-  <img alt="Versão 0.7.0" src="https://img.shields.io/badge/Vers%C3%A3o-0.7.0-00c46a?style=for-the-badge" />
+  <img alt="Versão 0.8.0" src="https://img.shields.io/badge/Vers%C3%A3o-0.8.0-00c46a?style=for-the-badge" />
   <img alt="Feito com Slint" src="https://img.shields.io/badge/Feito_com-Slint-2379F4?style=for-the-badge" />
 </p>
 
@@ -73,7 +73,11 @@
 | **Carrossel** | Os wallpapers trocam sozinhos no tempo que você escolher, de 1 minuto a 1 dia, em sequência ou em ordem aleatória, com vídeo, imagem e GIF. Passa por toda a biblioteca ou só pelos que você marcar. Um some enquanto o outro aparece, e com jogo ou janela cobrindo a tela a troca espera |
 | **Ajuste por wallpaper** | Velocidade, brilho, contraste e saturação, e o encaixe na tela: preencher, ajustar ou esticar |
 | **Pausa inteligente** | Para quando um jogo ou app está em tela cheia, quando outra janela está em foco (se você quiser), na bateria, na economia de bateria e na área de trabalho remota. Regras por app, por tela ou em todas as telas |
-| **Memória devolvida** | Pausado por alguns minutos, o motor solta o decodificador e a memória de vídeo, e volta do ponto onde parou |
+| **Memória devolvida** | Pausado por alguns minutos, o motor solta o decodificador e a memória de vídeo, e volta do ponto onde parou. Se preferir, ao desbloquear o computador o vídeo volta para o começo |
+| **Som dos wallpapers** | Um volume para todos, em Configurações › Geral. Começa mudo, e com um vídeo em cada monitor só o do principal tem som |
+| **Protetor de tela** | Depois do tempo que você escolher sem mexer no computador, o wallpaper cobre todos os monitores, com a tela escurecendo aos poucos. Qualquer tecla, clique ou movimento do mouse tira, e dá para o Windows pedir a senha na volta. Não entra com vídeo, jogo ou apresentação na tela |
+| **Páginas da web e YouTube** | Cole o endereço de uma página ou de um vídeo do YouTube em **Adicionar** e ele vira wallpaper, com foto, nome, volume, brilho e carrossel como os outros. Um navegador só para todas as telas, que existe apenas com uma página em uso, para quando um jogo cobre a tela e não deixa a página abrir janela, baixar arquivo nem usar câmera ou microfone. Precisa de internet e do WebView2, que já vem no Windows 11 e na maioria dos Windows 10. É só para ver: cliques não vão para a página |
+| **Imagem da área de trabalho** | Um quadro do wallpaper vira o papel de parede do Windows, que é o que aparece com o Kage fechado. Desligar a opção devolve o que você tinha |
 | **Skins do Rainmeter** | Arraste o pacote `.rmskin`, um `.zip` ou a pasta: o Kage mostra as skins que vêm dentro, avisa as que não funcionam por completo e instala só as que você marcar |
 | **Skins na área de trabalho** | Relógio, data, CPU, memória, disco, rede, player de música e mais, cada skin numa janela própria: arrastar, travar, transparência, camadas (sempre visível, normal, no desktop), clicar através, sumir ao passar o mouse e escolha de monitor. **Visualização da skin**, no menu do card, mostra ela funcionando antes de ligar |
 | **30 skins do Kage** | Já vêm com ele, desenhadas para ele: relógios, calendário, fusos, contagem, cronômetro, foco, sistema, processador, placa de vídeo, memória, discos, rede, latência, bateria, Lixeira, música, ondas do som, volume, clima, Lua, notas, tarefas, atalhos, busca e energia. Cada uma tem tamanho, posição e as próprias opções na janela |
@@ -179,7 +183,8 @@ Medido num PC com dois monitores (2560x1440 e 1920x1080), com um vídeo 4K H.264
 | **Imagem parada** | 0 ms de CPU depois de desenhada |
 | **Janela aberta** | Cerca de 30 MB de RAM, com renderização por software (sem carregar o driver de vídeo) |
 | **Janela fechada** | Nada: a janela é um processo separado e só o motor continua rodando |
-| **Tamanho** | Motor com ~2 MB e janela com ~15 MB |
+| **Tamanho** | Motor com ~4 MB e janela com ~21 MB |
+| **YouTube em 1440p, mudo** | ~250 MB de RAM, ~230 MB de memória de vídeo e cerca de 1,5% de CPU, enquanto toca. Pausado, 0% |
 
 ## Como funciona
 
@@ -220,6 +225,7 @@ flowchart LR
 | Janela | [Slint](https://slint.dev) 1.18, com renderização por software |
 | Vídeo | Media Foundation (Media Engine) e Direct3D 11 |
 | Imagem, GIF e skins | WIC, Direct2D e DirectWrite |
+| Páginas da web | [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), num processo à parte, e o player oficial do YouTube |
 | Sistema | [windows-rs](https://github.com/microsoft/windows-rs): Win32 e WinRT (controles de mídia, HTTP da atualização) |
 | Ícones | [Lucide](https://lucide.dev) |
 
@@ -234,6 +240,7 @@ Kage/
 │   ├── kage-taskbar/   aparência da barra de tarefas
 │   ├── kage-taskbar-xaml/  a peça que pinta a barra do Windows 11, de dentro do Explorer
 │   ├── kage-text/      textos em português, inglês e espanhol
+│   ├── kage-web/       o navegador das páginas da web e do YouTube (WebView2), no processo à parte
 │   └── kage-ui/        janela (Slint): biblioteca, skins, barra de tarefas, configurações e atualização
 │       └── ui/         telas .slint e ícones
 ├── assets/
@@ -270,7 +277,7 @@ Baixar o `Kage.zip` de novo e extrair por cima (com o Kage fechado) também atua
 
 ## Desinstalação
 
-1. Em **Configurações** › **Geral**, desligue **Iniciar com o Windows**.
+1. Em **Configurações** › **Geral**, desligue **Iniciar com o Windows**. Se ligou **Imagem da Área de Trabalho** em **Plano de Fundo**, desligue também, para o Windows voltar ao papel de parede que você tinha.
 2. Clique com o botão direito no ícone do Kage na bandeja e em **Sair** (ou, em **Configurações** › **Sistema**, clique em **Parar**).
 3. Apague a pasta onde você extraiu o Kage e, se quiser apagar também a biblioteca e as configurações, a pasta `%APPDATA%\Kage`. Os seus vídeos e imagens moram nela: antes de apagar, use **Remover da biblioteca** nos que quiser guardar, e eles voltam para a pasta de origem.
 4. Se o Kage já mostrou uma notificação do Windows, ela deixou dois registros do seu usuário, que dão o nome e os botões dela. Para tirar, no PowerShell: `reg delete HKCU\Software\Classes\kage /f` e `reg delete HKCU\Software\Classes\AppUserModelId\LucasDias777.Kage /f`.

@@ -1,0 +1,88 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000 }
+  /* O player no menor tamanho 16:9 que cobre a tela, no meio. */
+  body > * {
+    --w: max(100vw, 177.7778vh); --h: max(100vh, 56.25vw);
+    position: absolute; width: var(--w); height: var(--h);
+    left: calc((100vw - var(--w)) / 2); top: calc((100vh - var(--h)) / 2);
+    border: 0; object-fit: cover;
+  }
+</style>
+</head>
+<body>
+<div id="player"></div>
+<script>
+'use strict'
+const { id, start, first, level, rate, photo } = __VIDEO__
+const tell = (note, more) => chrome.webview.postMessage({ note, ...more })
+const want = { level, rate }
+let player, answered = false, stopped = false
+
+const kage = {
+  apply(next) {
+    Object.assign(want, next)
+    if (!answered) return
+    want.level > 0 ? (player.unMute(), player.setVolume(Math.max(1, Math.round(want.level * 100)))) : player.mute()
+    player.setPlaybackRate(want.rate)
+  },
+  pause() {
+    if (!answered) return null
+    // Mudo, o navegador para o vídeo sozinho ao esconder a página, e o player volta sem mostrar os botões dele.
+    if (want.level > 0) { stopped = true; player.pauseVideo() }
+    return player.getCurrentTime()
+  },
+  play() { if (stopped) { stopped = false; player.playVideo() } },
+  restart() { if (answered) { player.seekTo(first, true); player.playVideo() } },
+}
+
+// A miniatura é a capa do vídeo: não depende do instante nem de um anúncio no começo.
+function cover() {
+  const image = new Image()
+  // Sem capa grande, o YouTube devolve uma imagem cinza de 120 de largura; a "hq" sempre existe.
+  const small = () => { image.onload = () => tell('cover'); image.onerror = () => tell('unreachable'); image.src = `https://i.ytimg.com/vi/${id}/hqdefault.jpg` }
+  image.onload = () => image.naturalWidth > 120 ? tell('cover') : small()
+  image.onerror = small
+  image.src = `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`
+  player.destroy()
+  document.body.replaceChildren(image)
+}
+
+function named() {
+  // Fora da documentação, mas é o único jeito de saber o título sem outra consulta; se um dia sumir, fica sem.
+  const title = player.getVideoData?.()?.title
+  if (title) document.title = title
+}
+
+function onYouTubeIframeAPIReady() {
+  player = new YT.Player('player', {
+    videoId: id,
+    playerVars: {
+      autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, playsinline: 1, rel: 0,
+      loop: 1, playlist: id, start: Math.floor(start), origin: location.origin, widget_referrer: location.href,
+    },
+    events: {
+      onReady() { answered = true; named(); kage.apply({}); tell('answered') },
+      onStateChange({ data }) {
+        if (data !== YT.PlayerState.PLAYING) return
+        named()
+        // A cada volta do laço o player recomeça na velocidade normal.
+        if (player.getPlaybackRate() !== want.rate) player.setPlaybackRate(want.rate)
+        photo ? cover() : tell('playing')
+      },
+      onError({ data }) { tell('error', { code: data }) },
+    },
+  })
+}
+
+const api = document.createElement('script')
+api.src = 'https://www.youtube.com/iframe_api'
+api.onerror = () => tell('unreachable')
+document.head.append(api)
+</script>
+</body>
+</html>

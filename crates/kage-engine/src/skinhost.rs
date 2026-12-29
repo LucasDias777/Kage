@@ -1131,14 +1131,18 @@ impl SkinHost {
             }
         }
 
-        if FOREGROUND_CHANGED.replace(false) {
+        // Com o protetor de tela, nenhuma skin sobe por cima dele. O aviso fica guardado para a saída.
+        let under_saver = crate::saver::is_in_front();
+        if !under_saver && FOREGROUND_CHANGED.replace(false) {
             for i in self.instances.iter().filter(|i| i.shown) {
                 apply_layer(i.hwnd, i.entry.layer);
             }
         }
         for i in self.instances.iter_mut().filter(|i| i.shown && i.entry.layer == SkinLayer::Topmost) {
             if now >= i.last_topmost + TOPMOST_AGAIN {
-                apply_layer(i.hwnd, i.entry.layer);
+                if !under_saver {
+                    apply_layer(i.hwnd, i.entry.layer);
+                }
                 i.last_topmost = now;
             }
         }

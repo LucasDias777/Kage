@@ -1,6 +1,6 @@
 // Carrossel: os wallpapers da tela trocam sozinhos.
 import { Theme, CarouselItem } from "theme.slint";
-import { Icon, SecondaryButton, DropDown, Segmented, ToggleSwitch, Dialog } from "controls.slint";
+import { Icon, PageMark, SecondaryButton, DropDown, Segmented, ToggleSwitch, Dialog } from "controls.slint";
 
 component Row inherits Rectangle {
     in property <image> icon;
@@ -51,6 +51,11 @@ component Pick inherits Rectangle {
             source: root.item.thumb;
             image-fit: cover;
             opacity: root.item.picked ? 1 : 0.5;
+        }
+        if !root.item.has-thumb && root.item.page != 0: PageMark {
+            width: 22px;
+            height: 22px;
+            page: root.item.page;
         }
         Rectangle {
             border-radius: 4px;

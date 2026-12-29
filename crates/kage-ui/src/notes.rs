@@ -11,6 +11,21 @@ pub struct Note {
 
 pub const NOTES: &[Note] = &[
     Note {
+        version: "0.8.0",
+        date: "29 de dezembro de 2026",
+        title: "Páginas da web, protetor de tela e barra de tarefas",
+        items: &[
+            "Páginas da web e vídeos do YouTube como wallpaper: cole o endereço em Adicionar. Entram na biblioteca com foto e nome, e funcionam com vários monitores, carrossel, volume e brilho. Param quando um jogo cobre a tela.",
+            "Aba Barra de tarefas: transparente, desfocada, acrílica ou de uma cor, com uma aparência para cada situação, como janela aberta, menu Iniciar e pesquisa. Aceita regras por programa e uma configuração por monitor.",
+            "Protetor de tela: depois do tempo que você escolher sem mexer no computador, o wallpaper cobre todos os monitores. Dá para a tela escurecer aos poucos antes e para o Windows pedir a senha na volta.",
+            "Som dos wallpapers: um volume para todos, em Configurações › Geral. Começa mudo.",
+            "Imagem da Área de Trabalho: um quadro do wallpaper vira o papel de parede do Windows, que é o que aparece com o Kage fechado. Desligar devolve o que você tinha.",
+            "Em Desempenho, dá para o vídeo voltar ao começo quando você desbloqueia o computador.",
+            "Logo nova e cores novas: o modo escuro é um cinza em que os wallpapers escuros não somem no fundo, e o destaque agora é laranja.",
+            "Biblioteca e skins em páginas de 30, e telas que abrem na hora mesmo com mil wallpapers.",
+        ],
+    },
+    Note {
         version: "0.7.0",
         date: "28 de dezembro de 2026",
         title: "30 skins do Kage e três idiomas",

@@ -1,13 +1,16 @@
 //! Conversa com o motor (`kage-engine.exe`, na mesma pasta desta janela).
 
 use std::cell::RefCell;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::channel;
 use std::thread::LocalKey;
 use std::time::{Duration, Instant};
 
+use kage_core::web::Failure;
+use serde::Deserialize;
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, WPARAM};
 use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
@@ -162,6 +165,71 @@ pub fn make_thumbnail(input: &Path, output: &Path) -> bool {
     run(&["--thumbnail".as_ref(), input.as_os_str(), output.as_os_str()])
 }
 
+/// Quanto esperar uma página se desenhar para a foto dela.
+const SHOT_LIMIT: Duration = Duration::from_secs(40);
+/// Quanto esperar o navegador fechar depois da resposta.
+const SHOT_LEAVES: Duration = Duration::from_secs(5);
+
+/// Abre uma página sem mostrar nada, guarda a foto dela e devolve o título. A foto de antes, se há, só
+/// sai com a nova pronta.
+pub fn shoot_page(shortcut: &Path, output: &Path) -> Result<String, Failure> {
+    let fresh = output.with_extension("nova.jpg");
+    if let Some(folder) = output.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let mut child = Command::new(exe_path())
+        .arg("--web-shot")
+        .args([shortcut, &fresh])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|_| Failure::Crashed)?;
+    let answer = child.stdout.take().and_then(|out| first_line(out, SHOT_LIMIT));
+    if answer.is_some() {
+        let asked = Instant::now();
+        while matches!(child.try_wait(), Ok(None)) && asked.elapsed() < SHOT_LEAVES {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    // Já saiu, na grande maioria das vezes, e isto não faz nada.
+    let _ = child.kill();
+    let _ = child.wait();
+    let shot = answer.map_or(Err(Failure::Network), |line| read_shot(&line));
+    match shot {
+        Ok(_) => _ = std::fs::rename(&fresh, output),
+        Err(_) => _ = std::fs::remove_file(&fresh),
+    }
+    shot
+}
+
+/// A primeira linha que o processo escreve; vazia se ele sai sem dizer nada, `None` se passa do tempo.
+/// Em outra thread porque os filhos do navegador podem segurar a saída aberta.
+fn first_line(from: impl Read + Send + 'static, limit: Duration) -> Option<String> {
+    let (sender, receiver) = channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(from).read_line(&mut line);
+        let _ = sender.send(line);
+    });
+    receiver.recv_timeout(limit).ok()
+}
+
+/// A resposta do `--web-shot`: `{"title":"..."}` ou `{"failure":"..."}`.
+fn read_shot(line: &str) -> Result<String, Failure> {
+    #[derive(Deserialize)]
+    struct Shot {
+        title: Option<String>,
+        failure: Option<Failure>,
+    }
+    match serde_json::from_str(line) {
+        Ok(Shot { failure: Some(why), .. }) => Err(why),
+        Ok(Shot { title, .. }) => Ok(title.unwrap_or_default()),
+        Err(_) => Err(Failure::Crashed),
+    }
+}
+
 /// Imagem minúscula que a janela aumenta e fica desfocada (fundo "Dinâmico").
 pub fn make_blurred(input: &Path, output: &Path) -> bool {
     run(&["--shrink".as_ref(), input.as_os_str(), output.as_os_str(), "48".as_ref()])
@@ -252,6 +320,20 @@ mod tests {
         assert!(read_skin(&mut from).is_none(), "o motor saiu no meio da imagem");
         assert!(read_skin(&mut [0u8; 8].as_slice()).is_none(), "tamanho zero");
         assert!(read_skin(&mut [255u8; 8].as_slice()).is_none(), "tamanho absurdo");
+    }
+
+    #[test]
+    fn the_answer_about_a_page_is_one_line() {
+        assert_eq!(read_shot("{\"title\":\"Chuva à noite\"}\r\n"), Ok("Chuva à noite".into()));
+        assert_eq!(read_shot("{\"title\":\"\"}"), Ok(String::new()));
+        for (name, why) in [("no_runtime", Failure::NoRuntime), ("network", Failure::Network), ("refused", Failure::Refused), ("crashed", Failure::Crashed)] {
+            assert_eq!(read_shot(&format!("{{\"failure\":\"{name}\"}}")), Err(why));
+        }
+        assert_eq!(read_shot(""), Err(Failure::Crashed), "o motor saiu sem responder");
+        assert_eq!(first_line("um\ndois".as_bytes(), Duration::from_secs(5)).as_deref(), Some("um\n"));
+        assert_eq!(first_line(std::io::empty(), Duration::from_secs(5)).as_deref(), Some(""));
+        let (reader, _still_open) = std::io::pipe().unwrap();
+        assert_eq!(first_line(reader, Duration::from_millis(50)), None, "passou do tempo");
     }
 
     #[test]

@@ -4,8 +4,8 @@
 import { Palette } from "std-widgets.slint";
 import { Theme, WallpaperItem, MonitorItem, SkinCard, PageInfo, NavCount, SkinChoice, BackdropItem, AppRuleItem, BarNav, BarLookItem, BarWindowItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem } from "theme.slint";
 import {
-    Icon, IconButton, CaptionButton, TabRow, TopTab, TextBox, MenuEntry, MenuSeparator, Flyout, DropDown, ToggleSwitch, Check,
-    RangeSlider, PausePlay, Segmented, PrimaryButton, SecondaryButton, TextButton, SoonBadge, SectionHeader, SettingsSection, SettingsCard,
+    Icon, PageMark, IconButton, CaptionButton, TabRow, TopTab, TextBox, MenuEntry, MenuSeparator, Flyout, DropDown, ToggleSwitch, Check,
+    RangeSlider, PausePlay, Segmented, PrimaryButton, SecondaryButton, TextButton, SectionHeader, SettingsSection, SettingsCard,
     ChevronButton, NavList, NavItem, CardButton, Badge, EmptyState, Dialog,
 } from "controls.slint";
 import { WindowCard } from "window-card.slint";
@@ -56,7 +56,7 @@ component MenuFooter inherits Rectangle {
     callback hovering(bool, length, string);
     property <string> skins-words: @tr("{} de {} skins ligadas", root.skins-on, root.skins-max);
     property <string> engine-words: !root.running ? @tr("Motor parado") : @tr("Motor ativo") + (root.memory == "" ? "" : ", RAM " + root.memory) + (root.cpu == "" ? "" : ", CPU " + root.cpu);
-    height: 66px + (1 - root.open) * 20px;
+    height: 54px + (1 - root.open) * 32px;
     if root.open > 0.5: VerticalLayout {
         opacity: (root.open - 0.5) * 2;
         spacing: 6px;
@@ -102,14 +102,11 @@ component MenuFooter inherits Rectangle {
         Rectangle {
             accessible-role: text;
             accessible-label: root.engine-words;
-            height: 36px;
-            border-radius: 4px;
-            background: Theme.card;
-            border-width: 1px;
-            border-color: Theme.stroke;
+            height: 24px;
             HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 10px;
+                // Na mesma linha do texto de cima.
+                padding-left: 2px;
+                padding-right: 2px;
                 spacing: 12px;
                 VerticalLayout {
                     alignment: center;
@@ -167,11 +164,7 @@ component MenuFooter inherits Rectangle {
             accessible-role: text;
             accessible-label: root.engine-words;
             height: 62px;
-            border-radius: 4px;
             clip: true;
-            background: Theme.card;
-            border-width: 1px;
-            border-color: Theme.stroke;
             VerticalLayout {
                 padding-top: 9px;
                 padding-bottom: 7px;
@@ -237,6 +230,8 @@ component WallpaperCard inherits Rectangle {
     callback remove();
     callback trash();
     callback edit();
+    callback copy-address();
+    callback shoot();
     accessible-role: button;
     accessible-label: @tr("Aplicar {}", item.title);
     accessible-description: item.kind;
@@ -259,9 +254,15 @@ component WallpaperCard inherits Rectangle {
             border-radius: 4px;
             background: Theme.card;
         }
-        if !item.has-thumb && !item.waiting: Text {
+        if !item.has-thumb && !item.waiting && item.page == 0: Text {
             text: @tr("Gerando miniatura…");
             color: Theme.muted;
+        }
+        if !item.has-thumb && !item.waiting && item.page != 0: PageMark {
+            width: 36px;
+            height: 36px;
+            page: item.page;
+            colorize: Theme.muted;
         }
         Badge {
             x: 10px;
@@ -319,8 +320,8 @@ component WallpaperCard inherits Rectangle {
                 clicked => { menu.close(); root.apply(); }
             }
             MenuEntry {
-                icon: @image-url("icons/eye.svg");
-                text: @tr("Visualização do wallpaper");
+                icon: item.page == 0 ? @image-url("icons/eye.svg") : @image-url("icons/external-link.svg");
+                text: item.page == 0 ? @tr("Visualização do wallpaper") : @tr("Abrir no navegador");
                 clicked => { menu.close(); root.preview(); }
             }
             MenuEntry {
@@ -338,22 +339,35 @@ component WallpaperCard inherits Rectangle {
                 text: @tr("Mostrar na pasta");
                 clicked => { menu.close(); root.reveal(); }
             }
+            // Os três últimos mudam numa página: dela o que se guarda é o endereço, e sair da biblioteca já é
+            // apagá-lo. O mesmo item com dois papéis, e não um `if`: fechado o menu, o que nasceu de um `if`
+            // some antes de avisar o clique.
             MenuEntry {
-                icon: @image-url("icons/share.svg");
-                text: @tr("Compartilhar");
-                clicked => { menu.close(); root.share(); }
+                icon: item.page == 0 ? @image-url("icons/share.svg") : @image-url("icons/copy.svg");
+                text: item.page == 0 ? @tr("Compartilhar") : @tr("Copiar endereço");
+                clicked => {
+                    menu.close();
+                    if item.page == 0 { root.share(); } else { root.copy-address(); }
+                }
             }
-            MenuSeparator { }
+            if item.page == 0: MenuSeparator { }
             MenuEntry {
-                icon: @image-url("icons/folder-output.svg");
-                text: @tr("Remover da biblioteca");
-                clicked => { menu.close(); root.remove(); }
+                icon: item.page == 0 ? @image-url("icons/folder-output.svg") : @image-url("icons/refresh-cw.svg");
+                text: item.page == 0 ? @tr("Remover da biblioteca") : @tr("Atualizar miniatura");
+                clicked => {
+                    menu.close();
+                    if item.page == 0 { root.remove(); } else { root.shoot(); }
+                }
             }
+            if item.page != 0: MenuSeparator { }
             MenuEntry {
                 icon: @image-url("icons/trash.svg");
-                text: @tr("Mover para a Lixeira");
-                danger: true;
-                clicked => { menu.close(); root.trash(); }
+                text: item.page == 0 ? @tr("Mover para a Lixeira") : @tr("Remover da biblioteca");
+                danger: item.page == 0;
+                clicked => {
+                    menu.close();
+                    if item.page == 0 { root.trash(); } else { root.remove(); }
+                }
             }
         }
     }
@@ -635,6 +649,16 @@ export component App inherits Window {
     in property <string> pack-note;
     in property <[PackSkin]> pack-skins;
     in property <int> pack-picked;
+    // Quantos entraram, no fim.
+    in property <int> add-entered;
+    // O campo do endereço e o aviso embaixo dele.
+    in-out property <string> page-address;
+    in-out property <string> page-warning;
+    property <int> page-pastes;
+    // Este Windows abre páginas.
+    in property <bool> web-ready: true;
+    callback add-page(string);
+    callback install-web();
     callback add-pack();
     callback add-pack-folder();
     callback rename-added(int, string);
@@ -670,6 +694,7 @@ export component App inherits Window {
 
     // Usar um wallpaper
     in property <image> pending-thumb;
+    in property <int> pending-page;
     in-out property <int> use-mode;
     in-out property <int> use-monitor;
     callback close-use();
@@ -690,6 +715,7 @@ export component App inherits Window {
     in property <int> count-video;
     in property <int> count-image;
     in property <int> count-gif;
+    in property <int> count-web;
     in property <string> target-label;
     in property <string> pending-title;
     in-out property <bool> ask-monitor: true;
@@ -710,6 +736,8 @@ export component App inherits Window {
     in property <string> about-kind;
     in property <string> about-size;
     in property <string> about-path;
+    in property <int> about-page;
+    in property <string> about-address;
     in property <image> about-thumb;
     in property <bool> about-has-thumb;
     in-out property <float> look-speed: 100;
@@ -862,6 +890,8 @@ export component App inherits Window {
     callback customize-wallpaper(string);
     callback share-wallpaper(string);
     callback edit-wallpaper(string);
+    callback copy-address(string);
+    callback shoot-wallpaper(string);
     callback rename-wallpaper(string);
     callback set-look(string, float);
     callback reset-look();
@@ -979,6 +1009,22 @@ export component App inherits Window {
     in-out property <bool> check-updates: true;
     in-out property <bool> tray-icon: true;
     callback set-tray-icon(bool);
+    // De 0 (mudo) a 100.
+    in property <float> volume;
+    callback set-volume(float);
+    in-out property <bool> restart-after-lock;
+    callback set-restart-after-lock(bool);
+    in-out property <bool> desktop-picture;
+    callback set-desktop-picture(bool);
+    in property <bool> clearing-pages;
+    callback clear-pages();
+    // Protetor de tela: o tempo na lista (0 desligado), pedir a senha ao voltar e escurecer antes.
+    in-out property <int> saver-time;
+    in-out property <bool> saver-lock;
+    in-out property <bool> saver-fade;
+    callback set-saver-time(int);
+    callback set-saver-lock(bool);
+    callback set-saver-fade(bool);
     // 0 = abrir onde ficou, 1 = no meio da tela.
     in-out property <int> window-opening;
     in property <WindowSpot> window-spot;
@@ -1312,6 +1358,15 @@ export component App inherits Window {
                                 hovering(on, y) => { root.point-menu(on, y, self.label); }
                                 clicked => { root.set-filter(3); }
                             }
+                            NavItem {
+                                icon: @image-url("icons/globe.svg");
+                                label: @tr("Páginas da web");
+                                count: root.count-web;
+                                active: root.filter == 4;
+                                open: root.menu-open;
+                                hovering(on, y) => { root.point-menu(on, y, self.label); }
+                                clicked => { root.set-filter(4); }
+                            }
                         }
                         Rectangle { vertical-stretch: 1; }
                         MenuFooter {
@@ -1341,7 +1396,7 @@ export component App inherits Window {
                         font-weight: 600;
                     }
                     Text {
-                        text: @tr("Os vídeos, imagens e GIFs que você adicionou ao Kage.");
+                        text: @tr("Os vídeos, imagens, GIFs e páginas que você adicionou ao Kage.");
                         color: Theme.secondary;
                         font-size: 13px;
                     }
@@ -1457,6 +1512,8 @@ export component App inherits Window {
                             remove => { root.remove-wallpaper(self.item.id); }
                             trash => { root.trash-wallpaper(self.item.id); }
                             edit => { root.edit-wallpaper(self.item.id); }
+                            copy-address => { root.copy-address(self.item.id); }
+                            shoot => { root.shoot-wallpaper(self.item.id); }
                         }
                         // O respiro acima da grade (20px) entra na conta do meio.
                         if root.wallpapers.length == 0: EmptyState {
@@ -1465,9 +1522,9 @@ export component App inherits Window {
                             y: -20px;
                             width: library-grid.width;
                             height: library-grid.height + 20px;
-                            icon: self.searching ? @image-url("icons/search.svg") : root.count-all == 0 ? @image-url("icons/wallpaper.svg") : root.filter == 1 ? @image-url("icons/video.svg") : root.filter == 2 ? @image-url("icons/image.svg") : @image-url("icons/image-play.svg");
-                            title: self.searching ? (root.filter == 1 ? @tr("Nenhum vídeo com \"{}\"", root.search-text) : root.filter == 2 ? @tr("Nenhuma imagem com \"{}\"", root.search-text) : root.filter == 3 ? @tr("Nenhum GIF com \"{}\"", root.search-text) : @tr("Nenhum wallpaper com \"{}\"", root.search-text)) : root.count-all == 0 ? @tr("Sua biblioteca está vazia") : root.filter == 1 ? @tr("Nenhum vídeo ainda") : root.filter == 2 ? @tr("Nenhuma imagem ainda") : @tr("Nenhum GIF ainda");
-                            description: self.searching ? @tr("Confira a palavra ou tente outra.") : root.count-all == 0 ? @tr("Adicione vídeos, imagens ou GIFs para usar como wallpaper.") : root.filter == 1 ? @tr("Os vídeos que você adicionar aparecem aqui.") : root.filter == 2 ? @tr("As imagens que você adicionar aparecem aqui.") : @tr("Os GIFs que você adicionar aparecem aqui.");
+                            icon: self.searching ? @image-url("icons/search.svg") : root.count-all == 0 ? @image-url("icons/wallpaper.svg") : root.filter == 1 ? @image-url("icons/video.svg") : root.filter == 2 ? @image-url("icons/image.svg") : root.filter == 3 ? @image-url("icons/image-play.svg") : @image-url("icons/globe.svg");
+                            title: self.searching ? (root.filter == 1 ? @tr("Nenhum vídeo com \"{}\"", root.search-text) : root.filter == 2 ? @tr("Nenhuma imagem com \"{}\"", root.search-text) : root.filter == 3 ? @tr("Nenhum GIF com \"{}\"", root.search-text) : root.filter == 4 ? @tr("Nenhuma página com \"{}\"", root.search-text) : @tr("Nenhum wallpaper com \"{}\"", root.search-text)) : root.count-all == 0 ? @tr("Sua biblioteca está vazia") : root.filter == 1 ? @tr("Nenhum vídeo ainda") : root.filter == 2 ? @tr("Nenhuma imagem ainda") : root.filter == 3 ? @tr("Nenhum GIF ainda") : @tr("Nenhuma página ainda");
+                            description: self.searching ? @tr("Confira a palavra ou tente outra.") : root.count-all == 0 ? @tr("Adicione vídeos, imagens, GIFs ou páginas para usar como wallpaper.") : root.filter == 1 ? @tr("Os vídeos que você adicionar aparecem aqui.") : root.filter == 2 ? @tr("As imagens que você adicionar aparecem aqui.") : root.filter == 3 ? @tr("Os GIFs que você adicionar aparecem aqui.") : @tr("As páginas e os vídeos do YouTube que você adicionar aparecem aqui.");
                             action: self.searching ? @tr("Limpar a busca") : @tr("Adicionar");
                             action-icon: self.searching ? @image-url("icons/x.svg") : @image-url("icons/plus.svg");
                             primary: !self.searching;
@@ -2295,11 +2352,10 @@ export component App inherits Window {
                                 icon: @image-url("icons/volume-2.svg");
                                 title: @tr("Volume");
                                 keywords: @tr("áudio som mudo");
-                                description: @tr("Nível de volume de todos os wallpapers. Hoje eles tocam sem som.");
-                                soon: true;
-                                RangeSlider {
-                                    enabled: false;
-                                    value: 75;
+                                description: Math.round(sound.shown) == 0 ? @tr("Mudo. Os wallpapers tocam sem som.") : @tr("{}%. Com um wallpaper em cada monitor, só o do principal tem som.", Math.round(sound.shown));
+                                sound := RangeSlider {
+                                    value: root.volume;
+                                    released(v) => { root.set-volume(v); }
                                 }
                             }
                         }
@@ -2393,10 +2449,10 @@ export component App inherits Window {
                             SettingsCard {
                                 icon: @image-url("icons/lock.svg");
                                 title: @tr("Reiniciar plano de fundo ao retornar da tela de bloqueio");
-                                soon: true;
+                                description: @tr("O vídeo volta para o começo em vez de continuar de onde parou.");
                                 ToggleSwitch {
-                                    checked: false;
-                                    enabled: false;
+                                    checked <=> root.restart-after-lock;
+                                    toggled(v) => { root.set-restart-after-lock(v); }
                                 }
                             }
                             SettingsCard {
@@ -2481,11 +2537,10 @@ export component App inherits Window {
                                 icon: @image-url("icons/wallpaper.svg");
                                 title: @tr("Imagem da Área de Trabalho");
                                 keywords: @tr("fundo");
-                                description: @tr("Definir uma imagem do wallpaper animado como papel de parede da área de trabalho.");
-                                soon: true;
+                                description: @tr("Uma imagem do wallpaper vira o papel de parede do Windows. É ela que aparece com o Kage fechado.");
                                 ToggleSwitch {
-                                    checked: false;
-                                    enabled: false;
+                                    checked <=> root.desktop-picture;
+                                    toggled(v) => { root.set-desktop-picture(v); }
                                 }
                             }
                             SettingsCard {
@@ -2546,9 +2601,19 @@ export component App inherits Window {
                             SettingsCard {
                                 icon: @image-url("icons/globe.svg");
                                 title: @tr("Navegador");
-                                keywords: @tr("plugin site internet");
-                                description: @tr("Wallpapers de página web e URL do YouTube.");
-                                soon: true;
+                                keywords: @tr("plugin site internet página youtube cookies cache");
+                                description: root.web-ready ? @tr("Pronto para usar páginas da web e vídeos do YouTube. Uma página usa mais memória que um vídeo, e só pesa enquanto está em uso.") : @tr("Para usar páginas da web e vídeos do YouTube, instale o WebView2 da Microsoft.");
+                                if !root.web-ready: SecondaryButton {
+                                    icon: @image-url("icons/external-link.svg");
+                                    text: @tr("Baixar");
+                                    clicked => { root.install-web(); }
+                                }
+                                if root.web-ready: SecondaryButton {
+                                    icon: @image-url("icons/trash.svg");
+                                    text: root.clearing-pages ? @tr("Limpando…") : @tr("Limpar dados das páginas");
+                                    enabled: !root.clearing-pages;
+                                    clicked => { root.clear-pages(); }
+                                }
                             }
                         }
                     }
@@ -2559,32 +2624,36 @@ export component App inherits Window {
                             title: @tr("Aparência & comportamento");
                             SettingsCard {
                                 icon: @image-url("icons/timer.svg");
-                                title: @tr("Após o tempo de inatividade selecionado, usar o wallpaper atual como protetor de tela.");
-                                soon: true;
+                                title: @tr("Usar o wallpaper como protetor de tela");
+                                keywords: @tr("inatividade tempo");
+                                description: @tr("Depois deste tempo sem mexer no computador. Não entra com vídeo, jogo ou apresentação na tela.");
                                 DropDown {
-                                    enabled: false;
-                                    model: [@tr("Off")];
-                                    current-index: 0;
+                                    // Os tempos de SAVER_TIMES, no main.rs.
+                                    model: [@tr("Desligado"), @tr("1 minuto"), @tr("2 minutos"), @tr("3 minutos"), @tr("5 minutos"), @tr("10 minutos"), @tr("15 minutos"), @tr("30 minutos"), @tr("1 hora")];
+                                    current-index <=> root.saver-time;
+                                    selected(i) => { root.set-saver-time(i); }
                                 }
                             }
                             SettingsCard {
                                 icon: @image-url("icons/log-in.svg");
                                 title: @tr("Ao retornar, exibir tela de logon");
                                 keywords: @tr("protetor de tela senha");
-                                soon: true;
+                                description: @tr("O Windows pede a senha quando você volta.");
                                 ToggleSwitch {
-                                    checked: false;
-                                    enabled: false;
+                                    enabled: root.saver-time > 0;
+                                    checked <=> root.saver-lock;
+                                    toggled(v) => { root.set-saver-lock(v); }
                                 }
                             }
                             SettingsCard {
                                 icon: @image-url("icons/moon.svg");
                                 title: @tr("Desvanecer para preto antes de começar");
                                 keywords: @tr("protetor de tela escurecer");
-                                soon: true;
+                                description: @tr("A tela escurece aos poucos e o wallpaper aparece em seguida.");
                                 ToggleSwitch {
-                                    checked: true;
-                                    enabled: false;
+                                    enabled: root.saver-time > 0;
+                                    checked <=> root.saver-fade;
+                                    toggled(v) => { root.set-saver-fade(v); }
                                 }
                             }
                         }
@@ -2677,6 +2746,11 @@ export component App inherits Window {
                             root.dialog = 0;
                             return accept;
                         }
+                        // Colar um endereço com o "Adicionar" aberto, sem clicar no campo.
+                        if root.dialog == 1 && root.add-step <= 1 && root.add-kind == 0 && event.modifiers.control && event.text == "v" {
+                            root.page-pastes += 1;
+                            return accept;
+                        }
                         return reject;
                     }
                     TouchArea {
@@ -2693,6 +2767,13 @@ export component App inherits Window {
                                 step: root.add-step;
                                 busy: root.add-busy;
                                 items: root.add-items;
+                                entered: root.add-entered;
+                                address <=> root.page-address;
+                                warning <=> root.page-warning;
+                                pastes: root.page-pastes;
+                                web-ready: root.web-ready;
+                                add-page(text) => { root.add-page(text); }
+                                install-web => { root.install-web(); }
                                 pack-name: root.pack-name;
                                 pack-note: root.pack-note;
                                 pack: root.pack-skins;
@@ -2737,6 +2818,7 @@ export component App inherits Window {
                             // 3. Escolha um monitor (clique num wallpaper)
                             if root.dialog == 3: UseDialog {
                                 picture: root.pending-thumb;
+                                page: root.pending-page;
                                 name: root.pending-title;
                                 monitors: root.monitors;
                                 map-x: root.map-x;
@@ -2855,6 +2937,11 @@ export component App inherits Window {
                                         source: root.about-thumb;
                                         image-fit: cover;
                                     }
+                                    if !root.about-has-thumb && root.about-page != 0: PageMark {
+                                        width: 36px;
+                                        height: 36px;
+                                        page: root.about-page;
+                                    }
                                 }
                                 Text {
                                     text: root.about-title;
@@ -2865,7 +2952,7 @@ export component App inherits Window {
                                 }
                                 for row in [
                                     { label: @tr("Tipo"), value: root.about-kind },
-                                    { label: @tr("Tamanho"), value: root.about-size },
+                                    { label: root.about-page == 0 ? @tr("Tamanho") : @tr("Endereço"), value: root.about-page == 0 ? root.about-size : root.about-address },
                                     { label: @tr("Arquivo"), value: root.about-path },
                                 ]: HorizontalLayout {
                                     spacing: 12px;
@@ -2877,8 +2964,8 @@ export component App inherits Window {
                                     Text {
                                         text: row.value;
                                         color: Theme.text;
-                                        // O caminho não tem onde quebrar por palavra: quebra por letra.
-                                        wrap: row.label == @tr("Arquivo") ? TextWrap.char-wrap : TextWrap.word-wrap;
+                                        // O caminho e o endereço não têm onde quebrar por palavra: quebram por letra.
+                                        wrap: row.label == @tr("Arquivo") || row.label == @tr("Endereço") ? TextWrap.char-wrap : TextWrap.word-wrap;
                                         // Largura fixa (520 - 2 x 24 de margem - 80 - 12): sem ela o layout
                                         // mede a altura antes de saber a largura e corta a última linha.
                                         width: 380px;
@@ -2896,7 +2983,7 @@ export component App inherits Window {
                                 primary-text: @tr("OK");
                                 primary => { root.dialog = 0; }
                                 Text {
-                                    text: @tr("{}: o ajuste vale só para este wallpaper. Sem ajuste de cor, o vídeo vai direto da placa de vídeo para a tela.", root.about-title);
+                                    text: root.about-page == 0 ? @tr("{}: o ajuste vale só para este wallpaper. Sem ajuste de cor, o vídeo vai direto da placa de vídeo para a tela.", root.about-title) : @tr("{}: o ajuste vale só para este wallpaper.", root.about-title);
                                     color: Theme.secondary;
                                     wrap: word-wrap;
                                 }

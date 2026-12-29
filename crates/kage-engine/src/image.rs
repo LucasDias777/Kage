@@ -172,6 +172,12 @@ impl AnimatedGif {
         self.next_due
     }
 
+    /// Volta ao primeiro quadro: agora, se está tocando, ou quando for tocar de novo.
+    pub fn restart(&mut self, now: Instant) {
+        self.index = self.frame_count - 1;
+        self.next_due = now;
+    }
+
     pub fn restart_clock(&mut self, now: Instant) {
         self.next_due = now;
     }

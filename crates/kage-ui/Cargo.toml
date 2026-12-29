@@ -19,6 +19,8 @@ slint = { version = "1.18", default-features = false, features = ["std", "compat
 rfd = "0.18"
 # As mesmas peças que o Slint já usa: abrir e reduzir as fotos fora da linha da tela.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# "Copiar endereço". Também já vem com o Slint.
+arboard = { version = "3.7", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Pacotes de skin (.rmskin e .zip): só leitura do deflate, em Rust puro.

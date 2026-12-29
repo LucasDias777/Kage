@@ -119,6 +119,14 @@ pub fn place(hwnd: HWND, workerw: HWND, screen_rect: RECT) -> Result<()> {
 
 /// Redesenha o papel de parede estático ao sair, para não deixar o último quadro preso na tela.
 pub fn refresh_wallpaper() {
+    // O caminho antigo só conhece uma imagem, e poria a mesma em todos os monitores.
+    if !crate::still::repaint() {
+        refresh_single_wallpaper();
+    }
+}
+
+/// O redesenho de quando todos os monitores têm o mesmo papel de parede.
+pub fn refresh_single_wallpaper() {
     let mut path = [0u16; 260];
     unsafe {
         let got = SystemParametersInfoW(

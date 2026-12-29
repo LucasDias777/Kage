@@ -1,6 +1,6 @@
 // As telas de escolha: o que vai para a tela, como, e o mapa dos monitores com a prévia.
 import { Theme, MonitorItem } from "theme.slint";
-import { Icon, PrimaryButton, SecondaryButton, Segmented, ToggleSwitch, Dialog } from "controls.slint";
+import { Icon, PageMark, PrimaryButton, SecondaryButton, Segmented, ToggleSwitch, Dialog } from "controls.slint";
 
 component Chip inherits Rectangle {
     in property <string> text;
@@ -45,6 +45,7 @@ component MonitorBoard inherits Rectangle {
     in property <int> selected: -1;
     in property <int> mode;
     in property <image> picture;
+    in property <int> page;
     in property <bool> incoming;
     in property <bool> skin;
     callback select(int);
@@ -78,7 +79,13 @@ component MonitorBoard inherits Rectangle {
             source: tile.gets ? root.picture : m.thumb;
             image-fit: cover;
         }
-        if !root.incoming && !root.skin && !m.has-thumb: Text {
+        // Página ainda sem foto: a que vai entrar ou a que já está.
+        if !root.skin && (tile.gets ? root.page != 0 && root.picture.width == 0 : m.page != 0 && !m.has-thumb): PageMark {
+            width: 30px;
+            height: 30px;
+            page: tile.gets ? root.page : m.page;
+        }
+        if !root.incoming && !root.skin && !m.has-thumb && m.page == 0: Text {
             text: @tr("Sem wallpaper");
             color: #8f8f8f;
         }
@@ -126,6 +133,7 @@ component MonitorBoard inherits Rectangle {
 
 component Card inherits Rectangle {
     in property <image> picture;
+    in property <int> page;
     in property <bool> contain;
     in property <string> name;
     in property <string> note;
@@ -148,6 +156,11 @@ component Card inherits Rectangle {
                 height: parent.height - 2 * self.y;
                 source: root.picture;
                 image-fit: root.contain ? ImageFit.contain : ImageFit.cover;
+            }
+            if root.page != 0 && root.picture.width == 0: PageMark {
+                width: 22px;
+                height: 22px;
+                page: root.page;
             }
         }
         VerticalLayout {
@@ -220,6 +233,7 @@ component Option inherits Rectangle {
 // Um wallpaper para a tela.
 export component UseDialog inherits Rectangle {
     in property <image> picture;
+    in property <int> page;
     in property <string> name;
     in property <[MonitorItem]> monitors;
     in property <float> map-x;
@@ -243,6 +257,7 @@ export component UseDialog inherits Rectangle {
         primary => { root.use(); }
         Card {
             picture: root.picture;
+            page: root.page;
             name: root.name;
             note: root.mode == 0 ? @tr("Clique no monitor onde ele vai ficar.") : root.mode == 1 ? @tr("O mesmo wallpaper em cada monitor.") : @tr("Um wallpaper só, atravessando os monitores.");
         }
@@ -261,6 +276,7 @@ export component UseDialog inherits Rectangle {
             mode: root.mode;
             selected: root.selected;
             picture: root.picture;
+            page: root.page;
             incoming: true;
             select(i) => {
                 root.selected = i;
@@ -381,6 +397,7 @@ export component MonitorsDialog inherits Rectangle {
         }
         Card {
             picture: root.now.thumb;
+            page: root.now.page;
             name: root.now.wallpaper-title;
             note: root.mode == 0 ? @tr("No monitor {}", root.now.number) : root.mode == 1 ? @tr("Em todos os monitores") : @tr("Atravessando todos os monitores");
             VerticalLayout {

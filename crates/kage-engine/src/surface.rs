@@ -39,6 +39,7 @@ use windows_numerics::Matrix3x2;
 use crate::desktop;
 use crate::gpu::Gpu;
 use crate::layout::{self, Frame, Placement};
+use crate::media::Source;
 use crate::monitors::Monitor;
 use crate::video::Player;
 
@@ -70,13 +71,48 @@ fn fade_left(elapsed: Duration) -> Option<f32> {
 pub struct Screen {
     hwnd: HWND,
     swapchain: IDXGISwapChain1,
+    /// Com o protetor de tela, esta é a janela dele, por cima de tudo, e aqui fica guardada a que está atrás
+    /// dos ícones. As duas andam juntas numa troca de cena.
+    below: Option<Box<Screen>>,
+    /// A janela é da guarda do protetor, e só a thread dela pode destruí-la.
+    borrowed: bool,
+}
+
+impl Screen {
+    /// A janela atrás dos ícones, com ou sem o protetor por cima.
+    fn on_desktop(&self) -> HWND {
+        self.below.as_ref().map_or(self.hwnd, |below| below.on_desktop())
+    }
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        if self.borrowed {
+            return;
+        }
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }
+    }
+}
+
+fn create_swapchain(gpu: &Gpu, hwnd: HWND, (width, height): (u32, u32)) -> Result<IDXGISwapChain1> {
+    let desc = DXGI_SWAP_CHAIN_DESC1 {
+        Width: width,
+        Height: height,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        BufferCount: 2,
+        Scaling: DXGI_SCALING_STRETCH,
+        SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+        AlphaMode: DXGI_ALPHA_MODE_UNSPECIFIED,
+        ..Default::default()
+    };
+    unsafe {
+        let swapchain = gpu.factory.CreateSwapChainForHwnd(&gpu.device, hwnd, &desc, None, None)?;
+        gpu.factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
+        Ok(swapchain)
     }
 }
 
@@ -95,6 +131,8 @@ pub struct Surface {
     /// Brilho, contraste e saturação do "Customizar". Sem ajuste, o vídeo vai direto para a tela.
     effect: Option<ID2D1Effect>,
     fade: Option<Fade>,
+    /// O que a tela mostra enquanto a mídia dela não tem imagem nenhuma (veja [`Surface::hold`]).
+    held: Option<Snapshot>,
 }
 
 /// O que vai para a tela.
@@ -127,8 +165,8 @@ pub fn color_matrix(look: &kage_core::Look) -> [f32; 20] {
     m
 }
 
-impl Surface {
-    pub fn new(gpu: &Gpu, workerw: HWND, monitor: &Monitor, source: usize) -> Result<Self> {
+impl Screen {
+    fn new(gpu: &Gpu, workerw: HWND, monitor: &Monitor) -> Result<Self> {
         register_class()?;
         let (width, height) = (monitor.width(), monitor.height());
         unsafe {
@@ -147,24 +185,31 @@ impl Surface {
                 Some(instance.into()),
                 None,
             )?;
-            desktop::attach(hwnd, workerw, monitor.rect)?;
-            let desc = DXGI_SWAP_CHAIN_DESC1 {
-                Width: width,
-                Height: height,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
-                Scaling: DXGI_SCALING_STRETCH,
-                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                AlphaMode: DXGI_ALPHA_MODE_UNSPECIFIED,
-                ..Default::default()
-            };
-            let swapchain = gpu.factory.CreateSwapChainForHwnd(&gpu.device, hwnd, &desc, None, None)?;
-            gpu.factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
-
-            Ok(Self { screen: Some(Screen { hwnd, swapchain }), ..Self::waiting(monitor, source) })
+            // A camada pode sumir no meio: a janela não fica sobrando.
+            let swapchain = desktop::attach(hwnd, workerw, monitor.rect)
+                .and_then(|_| create_swapchain(gpu, hwnd, (width, height)))
+                .inspect_err(|_| {
+                    let _ = DestroyWindow(hwnd);
+                })?;
+            Ok(Self { hwnd, swapchain, below: None, borrowed: false })
         }
+    }
+}
+
+impl Surface {
+    pub fn new(gpu: &Gpu, workerw: HWND, monitor: &Monitor, source: usize) -> Result<Self> {
+        Ok(Self { screen: Some(Screen::new(gpu, workerw, monitor)?), ..Self::waiting(monitor, source) })
+    }
+
+    /// Janela nova na camada `workerw`, no lugar da que morreu com a camada anterior.
+    pub fn hang_again(&mut self, gpu: &Gpu, workerw: HWND) -> Result<()> {
+        let fresh = Screen::new(gpu, workerw, &self.monitor)?;
+        match &mut self.screen {
+            // O protetor de tela continua na frente: só a janela debaixo dele é outra.
+            Some(cover) if cover.below.is_some() => cover.below = Some(Box::new(fresh)),
+            screen => *screen = Some(fresh),
+        }
+        Ok(())
     }
 
     /// Tela que vai assumir a janela da cena anterior quando tiver a primeira imagem. Trocar de
@@ -179,12 +224,13 @@ impl Surface {
             base: None,
             effect: None,
             fade: None,
+            held: None,
         }
     }
 
     /// Se a janela ainda existe: ela morre junto com o Explorer.
     pub fn is_alive(&self) -> bool {
-        self.screen.as_ref().is_some_and(|s| desktop::is_alive(s.hwnd))
+        self.screen.as_ref().is_some_and(|s| desktop::is_alive(s.on_desktop()))
     }
 
     pub fn is_waiting(&self) -> bool {
@@ -200,9 +246,78 @@ impl Surface {
         self.screen.take()
     }
 
+    /// Passa a desenhar na janela do protetor de tela, que é da guarda dele, e guarda a de trás dos ícones.
+    pub fn cover(&mut self, gpu: &Gpu, hwnd: HWND) -> Result<()> {
+        if self.is_waiting() || self.is_covered() {
+            return Ok(());
+        }
+        let swapchain = create_swapchain(gpu, hwnd, (self.monitor.width(), self.monitor.height()))?;
+        let below = self.screen.take().map(Box::new);
+        self.screen = Some(Screen { hwnd, swapchain, below, borrowed: true });
+        Ok(())
+    }
+
+    /// Volta a desenhar atrás dos ícones. Devolve o que era do protetor, para soltar quando a janela dele sair.
+    pub fn uncover(&mut self) -> Option<Screen> {
+        let below = self.screen.as_mut()?.below.take()?;
+        self.screen.replace(*below)
+    }
+
+    pub fn is_covered(&self) -> bool {
+        self.screen.as_ref().is_some_and(|s| s.below.is_some())
+    }
+
+    /// Guarda uma imagem pronta para mostrar até a mídia ter a dela: uma página leva segundos para abrir, ou não
+    /// abre. É a do wallpaper anterior ou, sem ele, a miniatura da página.
+    pub fn hold(&mut self, picture: Snapshot) {
+        self.held = Some(picture);
+    }
+
+    pub fn is_holding(&self) -> bool {
+        self.held.is_some()
+    }
+
+    pub fn release_held(&mut self) -> Option<Snapshot> {
+        self.held.take()
+    }
+
+    /// Mostra a imagem guardada. Falso se não há nenhuma.
+    pub fn draw_held(&mut self, gpu: &Gpu) -> Result<bool> {
+        let (Some(held), Some(back_buffer)) = (&self.held, self.back_buffer()?) else { return Ok(false) };
+        unsafe { gpu.device.GetImmediateContext()?.CopyResource(&back_buffer, &held.texture) };
+        self.finish(gpu, &back_buffer)?;
+        Ok(true)
+    }
+
+    /// Desenha o que a mídia mostra agora, sem esperar o próximo quadro. Falso se o vídeo não tem nenhum.
+    pub fn show_now(&mut self, gpu: &Gpu, source: &Source) -> Result<bool> {
+        match source {
+            Source::Video(video) => match video.current() {
+                Some(player) => self.draw_video(gpu, player)?,
+                None => return Ok(false),
+            },
+            Source::Still(img) => self.draw_bitmap(gpu, Some(&img.bitmap), img.size)?,
+            Source::Gif(gif) => self.draw_bitmap(gpu, Some(&gif.bitmap), gif.size)?,
+            Source::Web(web) => match web.picture() {
+                Some((bitmap, size)) => self.draw_bitmap(gpu, Some(bitmap), size)?,
+                None => return self.draw_held(gpu),
+            },
+        }
+        Ok(true)
+    }
+
+    /// Atualiza a janela atrás dos ícones com o protetor por cima.
+    pub fn refresh_below(&mut self, gpu: &Gpu, source: &Source) -> Result<()> {
+        let Some(mut cover) = self.uncover() else { return Ok(()) };
+        let shown = self.show_now(gpu, source);
+        cover.below = self.screen.take().map(Box::new);
+        self.screen = Some(cover);
+        shown.map(|_| ())
+    }
+
     /// Textura vazia do tamanho do monitor.
     pub fn blank(&self, gpu: &Gpu) -> Result<Snapshot> {
-        let (texture, bitmap) = self.create_base(gpu, (self.monitor.width(), self.monitor.height()))?;
+        let (texture, bitmap) = Self::create_base(gpu, (self.monitor.width(), self.monitor.height()))?;
         Ok(Snapshot { texture, bitmap })
     }
 
@@ -242,7 +357,12 @@ impl Surface {
         self.base = None;
     }
 
-    fn create_base(&self, gpu: &Gpu, size: (u32, u32)) -> Result<(ID3D11Texture2D, ID2D1Bitmap1)> {
+    pub fn placement(&self) -> Option<&Placement> {
+        self.placement.as_ref()
+    }
+
+    /// Uma textura que o Direct2D também desenha.
+    pub fn create_base(gpu: &Gpu, size: (u32, u32)) -> Result<(ID3D11Texture2D, ID2D1Bitmap1)> {
         unsafe {
             let desc = D3D11_TEXTURE2D_DESC {
                 Width: size.0,
@@ -279,6 +399,7 @@ impl Surface {
     /// textura e pelo Direct2D.
     pub fn draw_video(&mut self, gpu: &Gpu, player: &Player) -> Result<()> {
         let Some(back_buffer) = self.back_buffer()? else { return Ok(()) };
+        self.held = None;
         self.compose_video(gpu, player, &back_buffer)?;
         self.finish(gpu, &back_buffer)
     }
@@ -296,7 +417,7 @@ impl Surface {
         };
         if self.effect.is_some() || !frame.direct {
             if self.base.is_none() {
-                self.base = Some(self.create_base(gpu, frame.size)?);
+                self.base = Some(Self::create_base(gpu, frame.size)?);
             }
             let (texture, base) = self.base.clone().expect("textura criada acima");
             let whole = RECT { left: 0, top: 0, right: frame.size.0 as i32, bottom: frame.size.1 as i32 };
@@ -314,6 +435,7 @@ impl Surface {
     /// Imagem ou quadro de GIF pelo Direct2D. Sem bitmap, fundo preto.
     pub fn draw_bitmap(&mut self, gpu: &Gpu, bitmap: Option<&ID2D1Bitmap1>, size: (u32, u32)) -> Result<()> {
         let Some(back_buffer) = self.back_buffer()? else { return Ok(()) };
+        self.held = None;
         self.compose_bitmap(gpu, bitmap, size, &back_buffer)?;
         self.finish(gpu, &back_buffer)
     }
@@ -332,13 +454,13 @@ impl Surface {
     /// Confere se a janela está exatamente sobre o monitor dela e a põe de volta se o Explorer a
     /// tirou do lugar. Verdadeiro quando precisou mexer.
     pub fn keep_in_place(&self, workerw: HWND) -> Result<bool> {
-        let Some(screen) = &self.screen else { return Ok(false) };
+        let Some(window) = self.screen.as_ref().map(Screen::on_desktop) else { return Ok(false) };
         let mut now = RECT::default();
-        unsafe { GetWindowRect(screen.hwnd, &mut now)? };
+        unsafe { GetWindowRect(window, &mut now)? };
         if now == self.monitor.rect {
             return Ok(false);
         }
-        desktop::place(screen.hwnd, workerw, self.monitor.rect)?;
+        desktop::place(window, workerw, self.monitor.rect)?;
         Ok(true)
     }
 
@@ -410,7 +532,15 @@ impl Surface {
                             right: p.source.right * w,
                             bottom: p.source.bottom * h,
                         };
-                        self.draw(gpu, bitmap, to_f32(p.target), source, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+                        let to = to_f32(p.target);
+                        // Pixel por pixel não há o que suavizar, e uma página desenha isto a cada quadro.
+                        let same_size = source.right - source.left == to.right - to.left && source.bottom - source.top == to.bottom - to.top;
+                        let mode = if same_size {
+                            D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR
+                        } else {
+                            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
+                        };
+                        self.draw(gpu, bitmap, to, source, mode);
                     }
                 }
                 Content::Media(None) => {}

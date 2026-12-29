@@ -125,6 +125,7 @@ fn every_mode_covers_what_it_should() {
                         Source::Video(video) => screen.compose_video(&gpu, video.player().unwrap(), &target)?,
                         Source::Still(img) => screen.compose_bitmap(&gpu, Some(&img.bitmap), img.size, &target)?,
                         Source::Gif(gif) => screen.compose_bitmap(&gpu, Some(&gif.bitmap), gif.size, &target)?,
+                        Source::Web(_) => panic!("KAGE_PROBE_WHITE precisa ser um arquivo"),
                     }
                     let got = margins(&read_back(&gpu, &target, &staging, w as usize, h as usize), w as usize, h as usize);
                     let t = place.target;
@@ -220,4 +221,107 @@ fn coming_back_from_pause_never_jumps() {
     })
     .unwrap();
     assert!(problems.is_empty(), "a volta pulou:\n{}", problems.join("\n"));
+}
+
+/// O volume chega ao Media Engine e volta depois de o decodificador ser solto. O vídeo de teste não
+/// tem trilha de som: nada toca.
+#[test]
+#[ignore = "precisa de placa de vídeo e do vídeo de teste em KAGE_PROBE_VIDEO"]
+fn volume_survives_a_released_decoder() {
+    let file = PathBuf::from(std::env::var_os("KAGE_PROBE_VIDEO").expect("KAGE_PROBE_VIDEO"));
+    crate::with_media_foundation(|| {
+        let gpu = Gpu::new()?;
+        let mut source = Source::open(&gpu, &file)?;
+        crate::wait_until_ready(&[&source], &mut || {})?;
+        let Source::Video(video) = &mut source else { panic!("não é vídeo") };
+        let next_frame = |video: &mut VideoSource| {
+            while !video.tick().unwrap() {
+                std::thread::sleep(Duration::from_millis(3));
+            }
+        };
+        video.set_playing(&gpu, true)?;
+        next_frame(video);
+        assert!(video.player().unwrap().sound().0, "sem volume, abre mudo");
+        video.volume = 0.25;
+        next_frame(video);
+        assert_eq!(video.player().unwrap().sound(), (false, 0.25));
+        video.set_playing(&gpu, false)?;
+        assert!(video.release());
+        video.set_playing(&gpu, true)?;
+        let _ = video.tick()?;
+        assert!(video.player().unwrap().sound().0, "mudo até chegar ao ponto em que parou");
+        next_frame(video);
+        next_frame(video);
+        assert_eq!(video.player().unwrap().sound(), (false, 0.25));
+        video.silence();
+        assert!(video.player().unwrap().sound().0);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// "Reiniciar ao desbloquear": o vídeo volta ao primeiro quadro sem mostrar antes o ponto em que parou.
+#[test]
+#[ignore = "precisa de placa de vídeo e do vídeo de teste em KAGE_PROBE_VIDEO"]
+fn starting_over_shows_the_beginning() {
+    let file = PathBuf::from(std::env::var_os("KAGE_PROBE_VIDEO").expect("KAGE_PROBE_VIDEO"));
+    let (w, h) = (1280u32, 720u32);
+    let mut problems = Vec::new();
+    crate::with_media_foundation(|| {
+        let gpu = Gpu::new()?;
+        let (target, staging) = (texture(&gpu, w, h, false), texture(&gpu, w, h, true));
+        let place = layout::place((16, 9), RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 }, FitMode::Fit);
+        let full = MFVideoNormalizedRect { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 };
+        let run = |video: &mut VideoSource, how_long: u64| {
+            let started = Instant::now();
+            let mut seen = Vec::new();
+            while started.elapsed() < Duration::from_millis(how_long) {
+                crate::pump_messages();
+                if video.tick().unwrap() {
+                    video.player().unwrap().transfer(&target, &full, &place.target).unwrap();
+                    seen.push(counter(&read_back(&gpu, &target, &staging, w as usize, h as usize), w as usize, &place));
+                }
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            seen
+        };
+        for what in ["pausado", "tocando", "solto", "reabrindo", "pausado e depois solto"] {
+            let mut source = Source::open(&gpu, &file)?;
+            crate::wait_until_ready(&[&source], &mut || {})?;
+            let Source::Video(video) = &mut source else { panic!("não é vídeo") };
+            video.set_playing(&gpu, true)?;
+            let before = run(video, 1500).pop().unwrap();
+            if what != "tocando" {
+                video.set_playing(&gpu, false)?;
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            if what == "solto" || what == "reabrindo" {
+                assert!(video.release());
+            }
+            if what == "reabrindo" {
+                video.set_playing(&gpu, true)?;
+                let _ = video.tick()?;
+                video.set_playing(&gpu, false)?;
+            }
+            video.restart();
+            if what == "pausado e depois solto" {
+                assert!(video.release());
+            }
+            assert_eq!(video.resume_position(), 0.0);
+            video.set_playing(&gpu, true)?;
+            let mut seen = run(video, 1200);
+            println!("{what}: estava no {before}, voltou {seen:?}");
+            // Tocando, o quadro seguinte ao da tela pode sair antes de o salto valer. Na volta do
+            // bloqueio não acontece: ali o vídeo está sempre pausado.
+            if what == "tocando" && seen.first().is_some_and(|f| (before..before + 5).contains(f)) {
+                seen.remove(0);
+            }
+            if seen.is_empty() || seen[0] > 10 || seen.windows(2).any(|s| s[1] < s[0]) {
+                problems.push(format!("{what}: {before} -> {seen:?}"));
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(problems.is_empty(), "não voltou direto ao começo:\n{}", problems.join("\n"));
 }

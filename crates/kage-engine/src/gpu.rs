@@ -79,6 +79,12 @@ impl Gpu {
         unsafe { self.device.GetDeviceRemovedReason().is_err() }
     }
 
+    /// O LUID da placa de vídeo em uso.
+    pub fn adapter_id(&self) -> Option<i64> {
+        let luid = unsafe { self.device.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetDesc()) }.ok()?.AdapterLuid;
+        Some(i64::from(luid.HighPart) << 32 | i64::from(luid.LowPart))
+    }
+
     /// VRAM que este processo usa agora, em MB, como o driver informa.
     pub fn video_memory_mb(&self) -> u64 {
         unsafe {

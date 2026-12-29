@@ -9,6 +9,7 @@ use kage_text::Language;
 use serde::{Deserialize, Serialize};
 
 use crate::Taskbar;
+use crate::web::{self, Address};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -17,6 +18,8 @@ pub enum MediaKind {
     Video,
     Image,
     Gif,
+    /// Página da internet ou vídeo do YouTube (veja [`crate::web`]).
+    Web,
 }
 
 pub fn kind_of(path: &Path) -> Option<MediaKind> {
@@ -25,6 +28,7 @@ pub fn kind_of(path: &Path) -> Option<MediaKind> {
         "mp4" | "m4v" | "mkv" | "webm" | "mov" | "avi" | "wmv" => Some(MediaKind::Video),
         "png" | "jpg" | "jpeg" | "bmp" | "webp" | "tif" | "tiff" | "jxr" => Some(MediaKind::Image),
         "gif" => Some(MediaKind::Gif),
+        crate::web::SHORTCUT => Some(MediaKind::Web),
         _ => None,
     }
 }
@@ -63,11 +67,18 @@ pub struct Wallpaper {
     pub id: String,
     pub title: String,
     pub path: PathBuf,
+    /// O arquivo diz `image` para uma página: até a 0.1.9 o Kage não conhece `web`, e recusaria o arquivo
+    /// inteiro. Ao ler, quem decide é a extensão.
+    #[serde(serialize_with = "kind_for_older_versions")]
     pub kind: MediaKind,
     pub look: Look,
     /// Onde o arquivo estava antes de vir para a pasta do Kage; é para lá que ele volta.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<PathBuf>,
+}
+
+fn kind_for_older_versions<S: serde::Serializer>(kind: &MediaKind, to: S) -> Result<S::Ok, S::Error> {
+    if *kind == MediaKind::Web { MediaKind::Image } else { *kind }.serialize(to)
 }
 
 /// Como os wallpapers se distribuem pelos monitores.
@@ -133,6 +144,8 @@ pub struct Performance {
     pub scope: Scope,
     /// Segundos pausado até liberar o decodificador; `None` = nunca.
     pub release_after_secs: Option<u64>,
+    /// Desbloqueado o computador, o wallpaper começa de novo em vez de seguir de onde parou.
+    pub restart_after_lock: bool,
     pub apps: Vec<AppRule>,
 }
 
@@ -146,6 +159,7 @@ impl Default for Performance {
             remote_desktop: Rule::Pause,
             scope: Scope::PerScreen,
             release_after_secs: Some(120),
+            restart_after_lock: false,
             apps: Vec::new(),
         }
     }
@@ -407,6 +421,33 @@ pub fn tidy_title(stem: &str) -> String {
     }
 }
 
+/// O nome de uma página na biblioteca enquanto o título dela não chega: o site, ou o código do vídeo.
+pub fn address_name(address: &Address) -> String {
+    match address {
+        Address::Youtube { id, .. } => format!("YouTube {id}"),
+        Address::Page(url) => {
+            let site = url.split("://").nth(1).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or_default();
+            site.strip_prefix("www.").unwrap_or(site).to_string()
+        }
+    }
+}
+
+/// Título maior que isto é cortado: há site que põe um parágrafo inteiro nele.
+const LONGEST_TITLE: usize = 120;
+
+/// O título que a página se dá, pronto para a biblioteca: numa linha só e, nos vídeos, sem o nome do
+/// YouTube no fim. Vazio, vale o nome do endereço.
+pub fn page_title(text: &str, address: &Address) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = match address {
+        Address::Youtube { .. } if line == "YouTube" => "",
+        // Só o que o site acrescenta: o título do vídeo também pode terminar em "YouTube".
+        Address::Youtube { .. } => line.strip_suffix("- YouTube").map_or(line.as_str(), str::trim_end),
+        Address::Page(_) => &line,
+    };
+    if title.is_empty() { address_name(address) } else { title.chars().take(LONGEST_TITLE).collect() }
+}
+
 /// Sorteio que basta para wallpapers, sem depender de crate (xorshift64).
 struct Dice(u64);
 
@@ -448,6 +489,10 @@ pub struct General {
     pub backdrop: Backdrop,
     /// Imagens de fundo que o usuário já abriu, para escolher de novo.
     pub backdrops: Vec<PathBuf>,
+    /// Som dos wallpapers, de 0 (mudo) a 100.
+    pub volume: u8,
+    /// Uma imagem do wallpaper como papel de parede do Windows: é o que aparece com o Kage fechado.
+    pub desktop_picture: bool,
     /// Ícone na bandeja do sistema (o motor continua rodando sem ele).
     pub tray_icon: bool,
     /// Procurar versão nova no GitHub (janela ao abrir, motor de tempos em tempos).
@@ -457,6 +502,24 @@ pub struct General {
     /// Última versão que a janela já abriu: a primeira abertura de uma mais nova conta que atualizou.
     pub seen_version: String,
     pub update_later: UpdateLater,
+}
+
+/// O wallpaper como protetor de tela.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenSaver {
+    /// Segundos sem mexer no computador até começar; `None` = desligado.
+    pub after_secs: Option<u64>,
+    /// Ao voltar, o Windows pede a senha.
+    pub lock_on_return: bool,
+    /// A tela escurece aos poucos antes de começar.
+    pub fade: bool,
+}
+
+impl Default for ScreenSaver {
+    fn default() -> Self {
+        Self { after_secs: None, lock_on_return: false, fade: true }
+    }
 }
 
 /// "Depois" no aviso de versão nova.
@@ -491,6 +554,8 @@ impl Default for General {
             ask_monitor: true,
             backdrop: Backdrop::Default,
             backdrops: Vec::new(),
+            volume: 0,
+            desktop_picture: false,
             tray_icon: true,
             check_updates: true,
             center_window: false,
@@ -545,6 +610,7 @@ pub struct Config {
     /// A parte da barra no arquivo não era do formato certo, e virou o padrão.
     #[serde(skip)]
     pub taskbar_is_broken: bool,
+    pub screen_saver: ScreenSaver,
     pub general: General,
     /// Tamanho e posição da janela; sem isso, ela abre no tamanho original.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -566,6 +632,7 @@ impl Default for Config {
             carousel: Carousel::default(),
             taskbar: Taskbar::default(),
             taskbar_is_broken: false,
+            screen_saver: ScreenSaver::default(),
             general: General::default(),
             window: None,
             side_menu: SideMenu::default(),
@@ -591,7 +658,14 @@ impl Config {
     fn parse(text: &str) -> serde_json::Result<Self> {
         let mut whole: serde_json::Value = serde_json::from_str(text)?;
         let bar = whole.as_object_mut().and_then(|parts| parts.remove("taskbar"));
+        // Um wallpaper de um tipo que esta versão não conhece fica de fora sozinho, sem levar os outros.
+        if let Some(library) = whole.get_mut("library").and_then(|l| l.as_array_mut()) {
+            library.retain(|w| Wallpaper::deserialize(w).is_ok());
+        }
         let mut config: Self = serde_json::from_value(whole)?;
+        for w in config.library.iter_mut().filter(|w| kind_of(&w.path) == Some(MediaKind::Web)) {
+            w.kind = MediaKind::Web;
+        }
         if let Some(bar) = bar {
             match serde_json::from_value(bar) {
                 Ok(bar) => config.taskbar = bar,
@@ -689,8 +763,13 @@ impl Config {
         if let Some(existing) = self.library.iter().position(|w| w.id == id || same_path(w)) {
             return self.library.get(existing);
         }
+        // O nome do atalho de uma página é só do arquivo: quem ela é está no endereço.
+        let address = if kind == MediaKind::Web { web::read_shortcut(path) } else { None };
         self.library.push(Wallpaper {
-            title: path.file_stem().map(|s| tidy_title(&s.to_string_lossy())).unwrap_or_default(),
+            title: match address {
+                Some(address) => address_name(&address),
+                None => path.file_stem().map(|s| tidy_title(&s.to_string_lossy())).unwrap_or_default(),
+            },
             path: path.to_path_buf(),
             kind,
             look: Look::default(),
@@ -969,6 +1048,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_config_from_before_starts_muted_and_without_a_screen_saver() {
+        let old: Config = serde_json::from_str(r#"{"version":1,"general":{"tray_icon":true},"performance":{"focus":"pause"}}"#).unwrap();
+        assert_eq!((old.general.volume, old.general.desktop_picture, old.performance.restart_after_lock), (0, false, false));
+        assert_eq!(old.screen_saver, ScreenSaver { after_secs: None, lock_on_return: false, fade: true });
+        let mut new = old.clone();
+        (new.general.volume, new.screen_saver.after_secs) = (40, Some(300));
+        let back: Config = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(back, new);
+    }
+
+    #[test]
     fn side_menu_starts_open_and_is_remembered() {
         let old: Config = serde_json::from_str("{}").unwrap();
         assert_eq!(old.side_menu, SideMenu { closed: false, width: 248.0 }, "config de antes da barra que recolhe");
@@ -1179,6 +1269,45 @@ mod tests {
         ] {
             assert_eq!(tidy_title(stem), title);
         }
+    }
+
+    #[test]
+    fn a_page_is_called_by_its_title_or_by_its_address() {
+        let name = |text: &str, title: &str| page_title(title, &Address::parse(text).unwrap());
+        assert_eq!(name("https://exemplo.com/fundo?cor=azul", "  Um\n fundo  azul "), "Um fundo azul");
+        assert_eq!(name("https://www.exemplo.com:8080/fundo", ""), "exemplo.com:8080");
+        assert_eq!(name("https://exemplo.com/", "Meu canal - YouTube"), "Meu canal - YouTube");
+        assert_eq!(name("https://youtu.be/dQw4w9WgXcQ", "Chuva à noite - YouTube"), "Chuva à noite");
+        assert_eq!(name("https://youtu.be/dQw4w9WgXcQ", "Como crescer no YouTube"), "Como crescer no YouTube");
+        for empty in ["", " - YouTube", "YouTube"] {
+            assert_eq!(name("https://youtu.be/dQw4w9WgXcQ", empty), "YouTube dQw4w9WgXcQ", "{empty:?}");
+        }
+        assert_eq!(name("exemplo.com", &"á".repeat(500)).chars().count(), LONGEST_TITLE);
+    }
+
+    #[test]
+    fn a_shortcut_enters_the_library_named_by_its_address() {
+        let dir = std::env::temp_dir().join(format!("kage-pagina-{}", std::process::id()));
+        let file = web::write_shortcut(&dir, &Address::parse("https://www.exemplo.com/a-b_c").unwrap()).unwrap();
+        let mut cfg = Config::default();
+        let entered = cfg.add_file(&file).unwrap();
+        assert_eq!((entered.kind, entered.title.as_str()), (MediaKind::Web, "exemplo.com"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_older_kage_still_reads_a_library_with_pages() {
+        let mut cfg = Config::default();
+        cfg.library.push(Wallpaper { id: "p".into(), path: r"C:\b\pagina-x.com-1.url".into(), kind: MediaKind::Web, ..Default::default() });
+        cfg.library.push(Wallpaper { id: "v".into(), path: r"C:\b\chuva.mp4".into(), ..Default::default() });
+        let text = serde_json::to_string(&cfg).unwrap();
+        assert!(!text.contains(r#""web""#) && text.contains(r#""kind":"image""#), "{text}");
+        let back = Config::parse(&text).unwrap();
+        assert_eq!(back.library, cfg.library, "aqui ela volta a ser página");
+        // E um tipo de uma versão mais nova que esta fica de fora sozinho.
+        let newer = text.replace(r#""kind":"video""#, r#""kind":"holograma""#);
+        let back = Config::parse(&newer).unwrap();
+        assert_eq!(back.library.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["p"]);
     }
 
     #[test]

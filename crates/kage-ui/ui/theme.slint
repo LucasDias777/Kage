@@ -1,5 +1,5 @@
 // Cores e dados compartilhados pela janela do Kage.
-// Escuro: preto neutro, a escada do Pulso. Claro: cinza neutro. O destaque é o laranja da marca, mais fechado
+// Escuro: cinza neutro, claro o bastante para um wallpaper escuro não sumir no fundo. Claro: cinza neutro. O destaque é o laranja da marca, mais fechado
 // onde leva letra branca (o da logo, #ff5010, não dá contraste). Com fundo de imagem (diálogo Tema),
 // as superfícies ficam translúcidas por cima do véu.
 
@@ -7,6 +7,8 @@ export struct WallpaperItem {
     id: string,
     title: string,
     kind: string,
+    // 0 é um arquivo, 1 página da web, 2 vídeo do YouTube. Vale para os outros `page` também.
+    page: int,
     thumb: image,
     has-thumb: bool,
     // A foto existe e está sendo aberta.
@@ -24,6 +26,7 @@ export struct MonitorItem {
     primary: bool,
     wallpaper-id: string,
     wallpaper-title: string,
+    page: int,
     thumb: image,
     has-thumb: bool,
     // A skin aberta no diálogo "Escolha as telas" está ligada neste monitor.
@@ -43,15 +46,19 @@ export struct SkinCard {
     favorite: bool,
 }
 
-// Um arquivo no modal "Adicionar".
+// Um arquivo ou uma página no modal "Adicionar".
 export struct AddItem {
+    // O nome do arquivo ou o endereço.
     file: string,
     // "Vídeo · 24 MB", ou por que ficou na pasta de origem.
     note: string,
     // 0 vídeo, 1 imagem, 2 GIF.
     kind: int,
-    // 0 na fila, 1 copiando, 2 pronto.
+    page: int,
+    // 0 na fila, 1 copiando ou abrindo, 2 pronto, 3 não entrou.
     state: int,
+    // Por que não entrou, ou o que faltou.
+    problem: string,
     progress: float,
     name: string,
     thumb: image,
@@ -70,6 +77,7 @@ export struct PackSkin {
 
 export struct CarouselItem {
     title: string,
+    page: int,
     thumb: image,
     has-thumb: bool,
     picked: bool,
@@ -205,40 +213,40 @@ export global Theme {
     in-out property <bool> glass: false;
     // Tempo da barrinha da opção selecionada até a próxima.
     out property <duration> slide: 220ms;
-    out property <color> solid: dark ? #0a0a0a : #f5f5f7;
+    out property <color> solid: dark ? #232325 : #f5f5f7;
     out property <color> base: glass ? transparent : solid;
-    out property <color> veil: dark ? #0a0a0ac8 : #f5f5f7cc;
-    out property <color> pane: glass ? (dark ? #10101090 : #eeeef099) : (dark ? #101010 : #eeeef0);
-    out property <color> card: glass ? (dark ? #171717d0 : #ffffffd8) : (dark ? #171717 : #ffffff);
-    out property <color> card-hover: dark ? #202020 : #f0f0f2;
-    out property <color> selected: dark ? #242424 : #e4e4e8;
-    out property <color> stroke: dark ? #2a2a2a : #dedee3;
+    out property <color> veil: dark ? #232325c8 : #f5f5f7cc;
+    out property <color> pane: glass ? (dark ? #1a1a1b90 : #eeeef099) : (dark ? #1a1a1b : #eeeef0);
+    out property <color> card: glass ? (dark ? #2e2e30d0 : #ffffffd8) : (dark ? #2e2e30 : #ffffff);
+    out property <color> card-hover: dark ? #373739 : #f0f0f2;
+    out property <color> selected: dark ? #333336 : #e4e4e8;
+    out property <color> stroke: dark ? #3f3f43 : #dedee3;
     out property <color> text: dark ? #f0f0f2 : #1d1d1f;
-    out property <color> secondary: dark ? #c8c8c8 : #4a4a4f;
-    out property <color> muted: dark ? #8f8f8f : #6b6b6b;
+    out property <color> secondary: dark ? #c8c8cc : #4a4a4f;
+    out property <color> muted: dark ? #a2a2a8 : #6b6b6b;
     out property <color> accent: #d4430c;
     out property <color> accent-hover: #bf3a06;
-    out property <color> accent-text: dark ? #ff5010 : #bf3a06;
-    out property <color> accent-soft: dark ? #33180d : #fde6dc;
-    out property <color> link: dark ? #ff5010 : #bf3a06;
-    out property <color> danger: dark ? #e86a6a : #c42b1c;
+    out property <color> accent-text: dark ? #ff6c33 : #bf3a06;
+    out property <color> accent-soft: dark ? #47281c : #fde6dc;
+    out property <color> link: dark ? #ff6c33 : #bf3a06;
+    out property <color> danger: dark ? #f07c7c : #c42b1c;
     out property <color> overlay: dark ? #000000a0 : #00000050;
     // Controles
-    out property <color> control: dark ? #252525 : #ffffff;
-    out property <color> control-hover: dark ? #303030 : #f5f5f7;
-    out property <color> control-pressed: dark ? #1e1e1e : #ececef;
-    out property <color> control-stroke: dark ? #383838 : #d2d2d7;
-    out property <color> field-focus: dark ? #0f0f0f : #ffffff;
-    out property <color> field-underline: dark ? #808080 : #86868b;
-    out property <color> track: dark ? #9a9a9a : #86868b;
-    out property <color> flyout: dark ? #1c1c1c : #fbfbfc;
+    out property <color> control: dark ? #38383b : #ffffff;
+    out property <color> control-hover: dark ? #434347 : #f5f5f7;
+    out property <color> control-pressed: dark ? #2b2b2d : #ececef;
+    out property <color> control-stroke: dark ? #505054 : #d2d2d7;
+    out property <color> field-focus: dark ? #1c1c1e : #ffffff;
+    out property <color> field-underline: dark ? #8e8e93 : #86868b;
+    out property <color> track: dark ? #a4a4a9 : #86868b;
+    out property <color> flyout: dark ? #2a2a2c : #fbfbfc;
     // Item de menu sob o mouse: um pouco mais claro (ou escuro) que o fundo do menu.
-    out property <color> menu-hover: dark ? #2c2c2c : #ececef;
-    out property <color> menu-pressed: dark ? #242424 : #e2e2e6;
+    out property <color> menu-hover: dark ? #38383b : #ececef;
+    out property <color> menu-pressed: dark ? #303032 : #e2e2e6;
     // Diálogos
-    out property <color> dialog: dark ? #161616 : #fafafb;
-    out property <color> dialog-card: dark ? #1f1f1f : #ffffff;
-    out property <color> dialog-footer: dark ? #0f0f0f : #f0f0f2;
+    out property <color> dialog: dark ? #262628 : #fafafb;
+    out property <color> dialog-card: dark ? #313134 : #ffffff;
+    out property <color> dialog-footer: dark ? #1c1c1e : #f0f0f2;
     // Fundo das prévias de skin: escuro nos dois temas, como uma área de trabalho.
     out property <color> preview: #1a1a1a;
 }

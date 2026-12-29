@@ -8,12 +8,15 @@ use windows_core::Result;
 use crate::gpu::Gpu;
 use crate::image::{AnimatedGif, StillImage};
 use crate::video::Player;
+use crate::web::WebSource;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaKind {
     Video,
     Image,
     Gif,
+    /// Página da internet ou vídeo do YouTube.
+    Web,
 }
 
 pub fn kind_of(path: &Path) -> Option<MediaKind> {
@@ -22,6 +25,7 @@ pub fn kind_of(path: &Path) -> Option<MediaKind> {
         "mp4" | "m4v" | "mkv" | "webm" | "mov" | "avi" | "wmv" => Some(MediaKind::Video),
         "png" | "jpg" | "jpeg" | "bmp" | "webp" | "tif" | "tiff" | "jxr" => Some(MediaKind::Image),
         "gif" => Some(MediaKind::Gif),
+        kage_core::web::SHORTCUT => Some(MediaKind::Web),
         _ => None,
     }
 }
@@ -31,6 +35,7 @@ pub enum Source {
     Video(VideoSource),
     Still(StillImage),
     Gif(AnimatedGif),
+    Web(WebSource),
 }
 
 impl Source {
@@ -39,6 +44,7 @@ impl Source {
             Some(MediaKind::Video) => Ok(Self::Video(VideoSource::open(gpu, path)?)),
             Some(MediaKind::Image) => Ok(Self::Still(StillImage::open(gpu, path)?)),
             Some(MediaKind::Gif) => Ok(Self::Gif(AnimatedGif::open(gpu, path)?)),
+            Some(MediaKind::Web) => Ok(Self::Web(WebSource::open(path)?)),
             None => Err(windows_core::Error::new(
                 windows::Win32::Foundation::E_INVALIDARG,
                 format!("formato não suportado: {}", path.display()),
@@ -46,15 +52,17 @@ impl Source {
         }
     }
 
-    /// Tamanho em pixels; o vídeo só sabe depois de ler o cabeçalho.
+    /// Tamanho em pixels; o vídeo só sabe depois de ler o cabeçalho, e o da página pode mudar no caminho.
     pub fn size(&self) -> Option<(u32, u32)> {
         match self {
             Self::Video(v) => v.size(),
             Self::Still(i) => Some(i.size),
             Self::Gif(g) => Some(g.size),
+            Self::Web(w) => Some(w.size()),
         }
     }
 
+    /// A página não segura ninguém: ela pode levar segundos para ter imagem, ou não ter nunca.
     pub fn is_ready(&self) -> bool {
         match self {
             Self::Video(v) => v.is_ready(),
@@ -81,8 +89,12 @@ pub struct VideoSource {
     /// Ponto a retomar depois de reabrir; fica até o quadro dele aparecer.
     resume_at: Option<f64>,
     resumed: Instant,
+    /// Voltar ao começo com o decodificador aberto, que está no ponto em que parou.
+    rewind: bool,
     /// Velocidade escolhida no "Customizar" (1 = normal).
     pub rate: f64,
+    /// Som, de 0 (mudo) a 1. Vale a partir do próximo `tick`, também no decodificador reaberto.
+    pub volume: f64,
 }
 
 impl VideoSource {
@@ -96,12 +108,20 @@ impl VideoSource {
             shown_at: 0.0,
             resume_at: None,
             resumed: Instant::now(),
+            rewind: false,
             rate: 1.0,
+            volume: 0.0,
         })
     }
 
     pub fn player(&self) -> Option<&Player> {
         self.player.as_ref()
+    }
+
+    /// O reprodutor, se a imagem dele é a deste ponto do vídeo: reaberto, ele mostra o começo do arquivo até
+    /// chegar aonde estava.
+    pub fn current(&self) -> Option<&Player> {
+        self.player.as_ref().filter(|_| self.resume_at.is_none())
     }
 
     pub fn is_ready(&self) -> bool {
@@ -144,6 +164,33 @@ impl VideoSource {
         Ok(())
     }
 
+    /// Cala na hora, sem esperar o próximo `tick`.
+    pub fn silence(&mut self) {
+        self.volume = 0.0;
+        self.sync_volume();
+    }
+
+    fn sync_volume(&self) {
+        let Some(player) = &self.player else { return };
+        // Até o ponto certo aparecer, o som também espera: seria o de um trecho que não se vê.
+        let volume = if self.resume_at.is_some() { 0.0 } else { self.volume };
+        // Um problema no som não derruba o wallpaper.
+        if let Err(e) = player.set_volume(volume) {
+            crate::log(&format!("Não mudou o volume do wallpaper: {e}"));
+        }
+    }
+
+    /// Volta ao começo: agora, se está tocando, ou quando for tocar de novo.
+    pub fn restart(&mut self) {
+        if self.resume_position() <= 0.0 {
+            return;
+        }
+        // Solto, o decodificador reabre no começo do arquivo de qualquer jeito.
+        self.rewind = self.player.is_some();
+        self.resume_at = Some(0.0);
+        self.start_pending = self.playing;
+    }
+
     /// Solta o decodificador e a memória dele, guardando a posição. Só vale pausado.
     pub fn release(&mut self) -> bool {
         if self.playing {
@@ -154,6 +201,7 @@ impl VideoSource {
         }
         // Coberto de novo antes de chegar ao ponto anterior: ele continua valendo.
         self.resume_at.get_or_insert(self.shown_at);
+        self.rewind = false;
         true
     }
 
@@ -163,11 +211,12 @@ impl VideoSource {
         if let Some(hr) = player.error() {
             return Err(windows_core::Error::new(hr, "erro durante a reprodução"));
         }
+        self.sync_volume();
         if self.start_pending && player.is_ready() {
             if self.size.is_none() {
                 self.size = player.video_size();
             }
-            if let Some(at) = self.resume_at.filter(|at| *at > 0.0) {
+            if let Some(at) = self.resume_at.filter(|at| *at > 0.0 || self.rewind) {
                 player.seek(at)?;
             }
             player.play()?;
@@ -219,11 +268,39 @@ mod tests {
         assert!(!before_resume(None, 0.0), "primeira abertura ou volta ao começo do laço");
     }
 
+    /// Vídeo com o decodificador solto, que não precisa de placa de vídeo.
+    fn released(shown_at: f64, resume_at: Option<f64>) -> VideoSource {
+        VideoSource {
+            path: PathBuf::new(),
+            player: None,
+            size: None,
+            playing: false,
+            start_pending: false,
+            shown_at,
+            resume_at,
+            resumed: Instant::now(),
+            rewind: false,
+            rate: 1.0,
+            volume: 0.0,
+        }
+    }
+
+    #[test]
+    fn restarting_forgets_where_the_video_stopped() {
+        for mut video in [released(50.0, Some(50.0)), released(50.0, None), released(0.0, Some(7.1))] {
+            video.restart();
+            assert_eq!(video.resume_position(), 0.0);
+            assert!(!before_resume(video.resume_at, 0.0), "o começo do arquivo aparece");
+            assert!(!video.rewind, "o decodificador reaberto já está no começo");
+        }
+    }
+
     #[test]
     fn detects_kind_by_extension_ignoring_case() {
         assert_eq!(kind_of(Path::new("a/katana.MP4")), Some(MediaKind::Video));
         assert_eq!(kind_of(Path::new("fundo.webp")), Some(MediaKind::Image));
         assert_eq!(kind_of(Path::new("chuva.gif")), Some(MediaKind::Gif));
+        assert_eq!(kind_of(Path::new("exemplo.com.URL")), Some(MediaKind::Web));
         assert_eq!(kind_of(Path::new("leia.txt")), None);
         assert_eq!(kind_of(Path::new("sem-extensao")), None);
     }

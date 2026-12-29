@@ -1,6 +1,6 @@
-// "Adicionar": wallpapers e skins no mesmo modal, com a área de soltar arquivos.
+// "Adicionar": wallpapers e skins no mesmo modal, com a área de soltar arquivos e o campo do endereço.
 import { Theme, AddItem, PackSkin } from "theme.slint";
-import { Icon, PrimaryButton, SecondaryButton, TextBox, DashedBox, Dialog } from "controls.slint";
+import { Icon, PageMark, PrimaryButton, SecondaryButton, TextBox, DashedBox, Dialog } from "controls.slint";
 
 // Área de soltar: o convite, os dois botões e o que serve.
 component DropZone inherits Rectangle {
@@ -90,10 +90,90 @@ component DropZone inherits Rectangle {
     }
 }
 
-// Um arquivo entrando na biblioteca: andamento e, no fim, o nome e o "Usar".
+// O endereço de uma página ou de um vídeo do YouTube, no lugar de um arquivo.
+component AddressRow inherits Rectangle {
+    in-out property <string> address;
+    in-out property <string> warning;
+    // Cada Ctrl+V dado fora do campo.
+    in property <int> pastes;
+    callback add(string);
+    callback refocus();
+    changed pastes => { field.paste(); }
+    // Entrou: o campo sai da tela, e sem isto levaria o teclado junto (o Esc não fecharia mais o modal).
+    function send() {
+        root.add(root.address);
+        if root.warning == "" { root.refocus(); }
+    }
+    // O aviso mora na folga de baixo: aparecer não muda o tamanho do modal.
+    height: 40px;
+    HorizontalLayout {
+        y: 0;
+        height: 32px;
+        spacing: 8px;
+        field := TextBox {
+            horizontal-stretch: 1;
+            text <=> root.address;
+            placeholder: @tr("Endereço da página ou vídeo do YouTube");
+            trailing-icon: @image-url("icons/link.svg");
+            edited => { root.warning = ""; }
+            accepted => { root.send(); }
+            left => { root.refocus(); }
+        }
+        SecondaryButton {
+            icon: @image-url("icons/plus.svg");
+            text: @tr("Adicionar");
+            enabled: root.address != "";
+            clicked => { root.send(); }
+        }
+    }
+    if root.warning != "": Text {
+        x: 0;
+        y: 36px;
+        width: parent.width;
+        text: root.warning;
+        color: Theme.danger;
+        font-size: 12px;
+        overflow: elide;
+    }
+}
+
+// Neste Windows falta o que abre páginas: o aviso e de onde baixar.
+component MissingRow inherits Rectangle {
+    callback install();
+    height: 40px;
+    HorizontalLayout {
+        y: 0;
+        height: 32px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: @image-url("icons/globe.svg");
+                colorize: Theme.accent-text;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: @tr("Para usar páginas, instale o WebView2 da Microsoft");
+            color: Theme.text;
+            font-size: 14px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        SecondaryButton {
+            icon: @image-url("icons/external-link.svg");
+            text: @tr("Baixar");
+            clicked => { root.install(); }
+        }
+    }
+}
+
+// Um arquivo ou uma página entrando na biblioteca: andamento e, no fim, o nome e o "Usar".
 component AddRow inherits Rectangle {
     in property <AddItem> item;
     in property <bool> done;
+    // Ainda entrando, ou não entrou: sem nome para trocar nem "Usar".
+    property <bool> waiting: !root.done || root.item.state == 3;
     callback rename(string);
     callback use();
     callback refocus();
@@ -115,14 +195,19 @@ component AddRow inherits Rectangle {
                 source: root.item.thumb;
                 image-fit: cover;
             }
-            if !root.item.has-thumb: Icon {
+            if !root.item.has-thumb && root.item.page != 0: PageMark {
+                width: 20px;
+                height: 20px;
+                page: root.item.page;
+            }
+            if !root.item.has-thumb && root.item.page == 0: Icon {
                 width: 20px;
                 height: 20px;
                 source: root.item.kind == 0 ? @image-url("icons/video.svg") : root.item.kind == 1 ? @image-url("icons/image.svg") : @image-url("icons/image-play.svg");
                 colorize: #8f8f8f;
             }
         }
-        if !root.done: VerticalLayout {
+        if root.waiting: VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
             spacing: 4px;
@@ -133,8 +218,8 @@ component AddRow inherits Rectangle {
                 overflow: elide;
             }
             if root.item.state != 1: Text {
-                text: root.item.note;
-                color: Theme.secondary;
+                text: root.item.state == 3 ? root.item.problem : root.item.note;
+                color: root.item.state == 3 ? Theme.danger : Theme.secondary;
                 font-size: 12px;
                 overflow: elide;
             }
@@ -144,7 +229,17 @@ component AddRow inherits Rectangle {
                     height: 4px;
                     border-radius: 2px;
                     background: Theme.control-stroke;
-                    Rectangle {
+                    clip: true;
+                    // De uma página não dá para saber quanto falta: o trecho corre de uma ponta à outra.
+                    if root.item.page != 0: Rectangle {
+                        property <float> lap: Math.mod(animation-tick() / 1ms, 1600) / 1600;
+                        x: (parent.width + self.width) * self.lap - self.width;
+                        width: parent.width * 0.3;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.accent-text;
+                    }
+                    if root.item.page == 0: Rectangle {
                         x: 0;
                         width: parent.width * root.item.progress;
                         height: 4px;
@@ -163,15 +258,16 @@ component AddRow inherits Rectangle {
                 colorize: #3fb950;
             }
         }
-        if !root.done && root.item.state != 2: Text {
-            text: root.item.state == 1 ? Math.round(root.item.progress * 100) + "%" : @tr("Na fila");
+        if !root.done && root.item.state < 2: Text {
+            text: root.item.state == 0 ? @tr("Na fila") : root.item.page != 0 ? @tr("Abrindo a página…") : Math.round(root.item.progress * 100) + "%";
             color: Theme.secondary;
             font-size: 13px;
             vertical-alignment: center;
         }
-        if root.done: VerticalLayout {
+        if !root.waiting: VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
+            spacing: 5px;
             TextBox {
                 text: root.item.name;
                 placeholder: @tr("Nome");
@@ -179,8 +275,14 @@ component AddRow inherits Rectangle {
                 accepted => { root.refocus(); }
                 left => { root.refocus(); }
             }
+            if root.item.problem != "": Text {
+                text: root.item.problem;
+                color: Theme.secondary;
+                font-size: 12px;
+                overflow: elide;
+            }
         }
-        if root.done: VerticalLayout {
+        if !root.waiting: VerticalLayout {
             alignment: center;
             SecondaryButton {
                 icon: @image-url("icons/monitor-check.svg");
@@ -281,12 +383,20 @@ export component AddDialog inherits Rectangle {
     in property <int> step;
     in property <bool> busy;
     in property <[AddItem]> items;
+    // Quantos deles entraram, no passo 3.
+    in property <int> entered;
+    in-out property <string> address;
+    in-out property <string> warning;
+    in property <int> pastes;
+    in property <bool> web-ready;
     in property <string> pack-name;
     in property <string> pack-note;
     in property <[PackSkin]> pack;
     in property <int> picked;
     callback pick-files();
     callback pick-folder();
+    callback add-page(string);
+    callback install-web();
     callback pick-pack();
     callback pick-pack-folder();
     callback rename(int, string);
@@ -302,7 +412,7 @@ export component AddDialog inherits Rectangle {
     height: box.preferred-height;
     box := Dialog {
         dialog-width: 640px;
-        title: root.choosing ? @tr("Adicionar") : root.kind == 0 ? (root.items.length == 1 ? (root.step == 2 ? @tr("Adicionando 1 wallpaper") : @tr("1 wallpaper adicionado")) : root.step == 2 ? @tr("Adicionando {} wallpapers", root.items.length) : @tr("{} wallpapers adicionados", root.items.length)) : root.step == 2 ? root.pack-name : root.pack.length == 1 ? @tr("1 skin adicionada") : @tr("{} skins adicionadas", root.pack.length);
+        title: root.choosing ? @tr("Adicionar") : root.kind == 0 ? (root.step == 2 ? (root.items.length == 1 ? @tr("Adicionando 1 wallpaper") : @tr("Adicionando {} wallpapers", root.items.length)) : root.entered == 0 ? @tr("Nada foi adicionado") : root.entered == 1 ? @tr("1 wallpaper adicionado") : @tr("{} wallpapers adicionados", root.entered)) : root.step == 2 ? root.pack-name : root.pack.length == 1 ? @tr("1 skin adicionada") : @tr("{} skins adicionadas", root.pack.length);
         note: root.kind == 1 && root.step == 2 ? root.pack-note : "";
         tabs: root.choosing ? [@tr("Wallpapers"), @tr("Skins")] : [];
         tab-icons: [@image-url("icons/layout-grid.svg"), @image-url("icons/gauge.svg")];
@@ -338,6 +448,16 @@ export component AddDialog inherits Rectangle {
             over: root.step == 1;
             main => { root.pick-files(); }
             other => { root.pick-folder(); }
+        }
+        if root.choosing && root.kind == 0 && root.web-ready: AddressRow {
+            address <=> root.address;
+            warning <=> root.warning;
+            pastes: root.pastes;
+            add(text) => { root.add-page(text); }
+            refocus => { root.refocus(); }
+        }
+        if root.choosing && root.kind == 0 && !root.web-ready: MissingRow {
+            install => { root.install-web(); }
         }
         if root.choosing && root.kind == 1: DropZone {
             icon: @image-url("icons/package.svg");

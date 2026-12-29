@@ -159,5 +159,24 @@ mod tests {
         // Mudar só as skins dá a mesma cena: o vídeo não reinicia.
         config.skins.items[0].x = 500.0;
         assert_eq!(args(&config, &monitors()).unwrap(), scene);
+        // O volume e o "reiniciar ao desbloquear" também.
+        config.general.volume = 80;
+        config.performance.restart_after_lock = true;
+        assert_eq!(args(&config, &monitors()).unwrap(), scene);
+    }
+
+    #[test]
+    fn a_page_is_a_wallpaper_like_any_other() {
+        let mut config = Config::default();
+        let page = config.add_file(&real_file("exemplo.com.url")).unwrap().id.clone();
+        (config.arrangement, config.shared) = (kage_core::Arrangement::Duplicate, Some(page));
+        let scene = args(&config, &monitors()).unwrap();
+        assert_eq!(scene.arrangement, Arrangement::Duplicate(real_file("exemplo.com.url")));
+        config.general.volume = 40;
+        config.skins.enabled = true;
+        assert_eq!(args(&config, &monitors()).unwrap(), scene, "volume e skins não mexem na página");
+        // A velocidade refaz a cena, como num vídeo, e a cena nova fica com a página aberta (veja `Scene::find`).
+        config.library[0].look.speed = 150.0;
+        assert_ne!(args(&config, &monitors()).unwrap(), scene);
     }
 }

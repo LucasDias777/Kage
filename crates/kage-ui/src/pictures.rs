@@ -507,7 +507,13 @@ pub fn reduced(embedded: &[u8], points: f32, scale: f32) -> Image {
     }
     let height = ((points * scale).round() as u32).max(1);
     let width = (picture.width() * height + picture.height() / 2) / picture.height();
-    let ready = image::imageops::resize(&picture, width.max(1), height, FilterType::Lanczos3);
+    let mut ready = image::imageops::resize(&picture, width.max(1), height, FilterType::Lanczos3);
+    // O filtro que deixa a borda nítida passa do ponto nela. Cor maior que a transparência dá a volta ao
+    // somar com um fundo claro, e a logo ganharia pontos escuros no contorno.
+    for pixel in ready.pixels_mut() {
+        let alpha = pixel[3];
+        pixel.0[..3].iter_mut().for_each(|channel| *channel = (*channel).min(alpha));
+    }
     Image::from_rgba8_premultiplied(SharedPixelBuffer::clone_from_slice(ready.as_raw(), ready.width(), ready.height()))
 }
 
@@ -560,6 +566,19 @@ mod tests {
         assert_eq!([size(24.0, 1.0), size(48.0, 1.0)], [(77, 24), (154, 48)]);
         assert_eq!([size(24.0, 1.5), size(48.0, 1.5)], [(115, 36), (231, 72)]);
         assert_eq!(reduced(b"nada", 24.0, 1.0).size().width, 0, "sem a imagem, fica o lugar vazio");
+    }
+
+    #[test]
+    fn the_logo_never_overflows_on_a_light_background() {
+        let logos: [&[u8]; 3] = [
+            include_bytes!("../../../assets/brand/kage-logo-claro.webp"),
+            include_bytes!("../../../assets/brand/kage-logo-escuro.webp"),
+            include_bytes!("../../../assets/brand/kage-icon-256.png"),
+        ];
+        for (logo, scale) in logos.iter().flat_map(|l| [1.0, 1.25, 1.5, 1.75, 2.0].map(|s| (l, s))) {
+            let pixels = reduced(logo, 24.0, scale).to_rgba8_premultiplied().unwrap();
+            assert!(pixels.as_slice().iter().all(|p| p.r.max(p.g).max(p.b) <= p.a), "escala {scale}");
+        }
     }
 
     #[test]

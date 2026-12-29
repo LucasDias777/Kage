@@ -4,6 +4,7 @@
 //! cada quadro novo, já convertido e redimensionado pela GPU, para a tela de cada monitor.
 //! Um único decodificador atende todos os monitores que mostram o mesmo vídeo.
 
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -58,6 +59,8 @@ impl IMFMediaEngineNotify_Impl for Notify_Impl {
 pub struct Player {
     engine: IMFMediaEngine,
     state: Arc<EngineState>,
+    /// O volume que o Media Engine está usando.
+    volume: Cell<f64>,
 }
 
 impl Player {
@@ -98,7 +101,7 @@ impl Player {
             // A URL aqui só serve de dica do formato, pela extensão.
             engine_ex.SetSourceFromByteStream(&stream, &BSTR::from(path.to_string_lossy().as_ref()))?;
 
-            Ok(Self { engine, state })
+            Ok(Self { engine, state, volume: Cell::new(0.0) })
         }
     }
 
@@ -139,6 +142,26 @@ impl Player {
             self.engine.SetDefaultPlaybackRate(rate)?;
             self.engine.SetPlaybackRate(rate)
         }
+    }
+
+    /// Som, de 0 (mudo, como o vídeo abre) a 1. O laço chama a cada volta, por isso só fala com o
+    /// Media Engine quando o valor muda.
+    pub fn set_volume(&self, volume: f64) -> Result<()> {
+        if self.volume.replace(volume) == volume {
+            return Ok(());
+        }
+        unsafe {
+            if volume > 0.0 {
+                self.engine.SetVolume(volume)?;
+            }
+            self.engine.SetMuted(volume <= 0.0)
+        }
+    }
+
+    /// O que o Media Engine diz do som: mudo ou não, e o volume.
+    #[cfg(test)]
+    pub fn sound(&self) -> (bool, f64) {
+        unsafe { (self.engine.GetMuted().as_bool(), self.engine.GetVolume()) }
     }
 
     /// Pausado, o Media Engine para de decodificar: a GPU fica parada.
