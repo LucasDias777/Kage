@@ -2122,6 +2122,7 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
@@ -2312,6 +2313,7 @@ version = "0.7.0"
 dependencies = [
  "kage-core",
  "kage-skins",
+ "kage-taskbar",
  "serde_json",
  "windows",
  "windows-core",
@@ -2324,6 +2326,25 @@ name = "kage-skins"
 version = "0.7.0"
 dependencies = [
  "regex",
+]
+
+[[package]]
+name = "kage-taskbar"
+version = "0.7.0"
+dependencies = [
+ "kage-core",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "kage-taskbar-xaml"
+version = "0.7.0"
+dependencies = [
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
 ]
 
 [[package]]

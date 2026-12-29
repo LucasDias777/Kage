@@ -406,6 +406,7 @@ unsafe extern "system" fn system_events_proc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         kage_core::MSG_RELOAD => RELOAD.store(true, Ordering::SeqCst),
         kage_core::MSG_QUIT => QUIT.store(true, Ordering::SeqCst),
+        kage_core::MSG_START_OVER => crate::taskbar::start_over(),
         _ => {}
     }
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }

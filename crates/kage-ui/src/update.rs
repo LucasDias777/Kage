@@ -18,6 +18,7 @@ use windows::Security::Cryptography::Core::{HashAlgorithmNames, HashAlgorithmPro
 use windows::Security::Cryptography::CryptographicBuffer;
 use windows::Storage::Streams::IBuffer;
 use windows::Web::Http::{HttpClient, HttpCompletionOption};
+use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
 use windows_core::{Array, HSTRING};
 use windows_future::{AsyncOperationProgressHandler, IAsyncOperationWithProgress};
 
@@ -177,6 +178,12 @@ pub fn clean_leftovers() {
             std::thread::sleep(Duration::from_millis(500));
         }
     });
+}
+
+/// O Windows guarda o ícone de cada programa. Avisado, ele lê de novo: sem isto, o Menu Iniciar e a barra
+/// de tarefas continuariam com a logo da versão anterior.
+pub fn refresh_icons() {
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
 }
 
 /// Um `kage.exe` antigo ainda está aberto: o arquivo dele não sai da pasta.

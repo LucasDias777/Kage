@@ -156,7 +156,7 @@ pub fn hand_over(command: UiCommand, leaving: Option<u32>) -> bool {
         }
         let _ = SetForegroundWindow(hwnd);
         if command != UiCommand::Show {
-            let _ = PostMessageW(Some(hwnd), command_message(), WPARAM(command as usize), LPARAM(0));
+            let _ = PostMessageW(Some(hwnd), command_message(), WPARAM(command.code()), LPARAM(0));
         }
     }
     true

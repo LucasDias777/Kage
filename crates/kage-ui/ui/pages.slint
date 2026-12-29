@@ -1,0 +1,99 @@
+// A barra de páginas das grades: à esquerda, onde a pessoa está na lista; à direita, os números, com as setas.
+
+import { Theme, PageInfo } from "theme.slint";
+import { Icon } from "controls.slint";
+
+// Um lugar da barra: o número de uma página, uma seta, ou o salto entre dois números.
+component Place inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> says;
+    in property <bool> current;
+    in property <bool> enabled: true;
+    callback clicked;
+    accessible-role: button;
+    accessible-label: root.says;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.current;
+    accessible-checked: root.current;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    width: 32px;
+    height: 32px;
+    // Transparente e arredondado, seria pintado do mesmo jeito.
+    if root.current || (touch.has-hover && root.enabled): Rectangle {
+        border-radius: 16px;
+        background: root.current ? Theme.accent : Theme.card-hover;
+    }
+    if root.icon.width > 0: Icon {
+        width: 16px;
+        height: 16px;
+        source: root.icon;
+        opacity: root.enabled ? 1 : 0.35;
+    }
+    if root.text != "": Text {
+        accessible-role: none;
+        text: root.text;
+        color: root.current ? #ffffff : touch.has-hover ? Theme.text : Theme.secondary;
+        font-size: 13px;
+        font-weight: root.current ? 600 : 400;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PageBar inherits Rectangle {
+    in property <PageInfo> info;
+    // A página pedida, contando de 1.
+    callback go(int);
+    height: 57px;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.stroke;
+    }
+    HorizontalLayout {
+        y: 1px;
+        height: 56px;
+        spacing: 12px;
+        Text {
+            text: root.info.summary;
+            color: Theme.secondary;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 4px;
+            Place {
+                icon: @image-url("icons/chevron-left.svg");
+                says: @tr("Página anterior");
+                enabled: root.info.page > 1;
+                clicked => { root.go(root.info.page - 1); }
+            }
+            for number in root.info.numbers: Rectangle {
+                width: 32px;
+                if number == 0: Text {
+                    text: "…";
+                    color: Theme.muted;
+                }
+                if number > 0: Place {
+                    text: number;
+                    says: @tr("Página {}", number);
+                    current: number == root.info.page;
+                    // Clicar na página em que já se está não faz nada.
+                    clicked => { if !self.current { root.go(number); } }
+                }
+            }
+            Place {
+                icon: @image-url("icons/chevron-right.svg");
+                says: @tr("Próxima página");
+                enabled: root.info.page < root.info.pages;
+                clicked => { root.go(root.info.page + 1); }
+            }
+        }
+    }
+}

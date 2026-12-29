@@ -8,6 +8,7 @@
 
 mod engine;
 mod notes;
+mod taskbar;
 mod window;
 
 use std::collections::HashMap;
@@ -71,7 +72,7 @@ pub fn language() -> Language {
 }
 
 fn tables() -> impl Iterator<Item = &'static Row> {
-    [window::TEXTS, engine::TEXTS, notes::TEXTS].into_iter().flatten()
+    [window::TEXTS, engine::TEXTS, taskbar::TEXTS, notes::TEXTS].into_iter().flatten()
 }
 
 fn find(text: &str, language: Language) -> Option<&'static str> {
@@ -213,7 +214,7 @@ mod tests {
         for (file, source) in files(&crates.join("kage-ui/ui"), "slint") {
             check(&file, used(&source, "@tr("));
         }
-        for folder in ["kage-ui/src", "kage-engine/src", "kage-core/src"] {
+        for folder in ["kage-ui/src", "kage-engine/src", "kage-core/src", "kage-taskbar/src"] {
             for (file, source) in files(&crates.join(folder), "rs") {
                 check(&file, used(&source, "t("));
                 check(&file, used(&source, "tf("));

@@ -1,0 +1,818 @@
+// Aba Barra de tarefas: a aparência da barra do Windows em cada situação, as regras por programa e as
+// janelas ignoradas. A lista das situações, à esquerda, fica em app.slint, com as outras barras laterais.
+import { Theme, BarLookItem, BarNav, BarWindowItem } from "theme.slint";
+import {
+    Icon, TextBox, DropDown, ToggleSwitch, RangeSlider, Segmented, PrimaryButton, SecondaryButton, SectionHeader,
+    SettingsCard, ChevronButton, EmptyState,
+} from "controls.slint";
+import { Checkers } from "color-dialog.slint";
+
+// A cor escolhida, com a transparência à vista.
+component Swatch inherits Rectangle {
+    in property <BarLookItem> look;
+    in property <string> tip;
+    callback clicked;
+    accessible-role: button;
+    accessible-label: root.tip;
+    accessible-action-default => { root.clicked(); }
+    width: 44px;
+    height: 32px;
+    border-radius: 4px;
+    clip: true;
+    Checkers { }
+    // Metade cheia, metade com a opacidade: a cor continua reconhecível quando é quase invisível.
+    Rectangle {
+        x: 0;
+        width: parent.width / 2;
+        background: root.look.color;
+    }
+    Rectangle {
+        x: parent.width / 2;
+        width: parent.width / 2;
+        background: root.look.color.with-alpha(root.look.style == 1 ? 1 : root.look.opacity / 100);
+    }
+    Rectangle {
+        border-radius: 4px;
+        border-width: touch.has-hover ? 2px : 1px;
+        border-color: touch.has-hover ? Theme.accent-text : Theme.control-stroke;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component MockWindow inherits Rectangle {
+    in property <bool> flat;
+    background: Theme.dark ? #1f1f1f : #f7f7f7;
+    border-radius: root.flat ? 0px : 5px;
+    border-width: 1px;
+    border-color: Theme.dark ? #383838 : #d0d0d0;
+    clip: true;
+    Rectangle {
+        y: 0;
+        height: 20px;
+        background: Theme.dark ? #2a2a2a : #e9e9e9;
+        for i in 3: Rectangle {
+            x: parent.width - 18px - i * 16px;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: Theme.dark ? #5c5c5c : #bdbdbd;
+        }
+    }
+    for size[i] in [0.62, 0.8, 0.45, 0.7]: Rectangle {
+        x: 16px;
+        y: 34px + i * 16px;
+        width: (parent.width - 32px) * size;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.dark ? #3a3a3a : #dcdcdc;
+    }
+}
+
+// O pé de uma tela, com a barra na aparência escolhida e o que está aberto naquela situação.
+component BarPreview inherits Rectangle {
+    in property <int> scene;
+    in property <BarLookItem> look;
+    in property <image> wallpaper;
+    in property <image> blurred;
+    in property <bool> has-wallpaper;
+    in property <bool> windows-11;
+    out property <length> bar: 36px;
+    accessible-role: image;
+    accessible-label: @tr("Prévia da barra de tarefas");
+    clip: true;
+    background: Theme.preview;
+    if root.has-wallpaper: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.wallpaper;
+        image-fit: cover;
+    }
+    // O que está aberto.
+    if root.scene == 1: MockWindow {
+        x: parent.width * 0.3;
+        y: 26px;
+        width: parent.width * 0.4;
+        height: 120px;
+    }
+    if root.scene == 2: MockWindow {
+        flat: true;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height - root.bar;
+    }
+    if root.scene == 3 || root.scene == 4: Rectangle {
+        x: root.scene == 3 ? 0px : 40px;
+        y: parent.height - root.bar - self.height;
+        width: 230px;
+        height: 156px;
+        background: Theme.dark ? #1f1f1ff2 : #f2f2f2f5;
+        if root.scene == 3: Rectangle {
+            for i in 12: Rectangle {
+                x: 46px + Math.mod(i, 4) * 44px;
+                y: 14px + Math.floor(i / 4) * 44px;
+                width: 40px;
+                height: 40px;
+                background: Math.mod(i, 5) == 1 ? Theme.accent : Theme.dark ? #333333 : #e2e2e6;
+            }
+        }
+        if root.scene == 4: Rectangle {
+            Rectangle {
+                x: 12px;
+                y: parent.height - 38px;
+                width: parent.width - 24px;
+                height: 26px;
+                border-radius: 3px;
+                background: Theme.dark ? #333333 : #ffffff;
+                Icon {
+                    x: 8px;
+                    width: 13px;
+                    height: 13px;
+                    source: @image-url("icons/search.svg");
+                    colorize: Theme.secondary;
+                }
+            }
+            for i in 4: Rectangle {
+                x: 14px;
+                y: 14px + i * 24px;
+                width: 90px + Math.mod(i * 37, 60) * 1px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.dark ? #3a3a3a : #dcdce0;
+            }
+        }
+    }
+    if root.scene == 5: Rectangle {
+        y: 0;
+        height: parent.height - root.bar;
+        background: #00000090;
+        for i in 3: MockWindow {
+            x: parent.width / 2 + (i - 1.5) * 176px + 8px;
+            y: (parent.height - self.height) / 2;
+            width: 160px;
+            height: 100px;
+        }
+    }
+    // A barra.
+    Rectangle {
+        y: parent.height - root.bar;
+        height: root.bar;
+        clip: true;
+        // Desfocado (normal, desfoque e acrílico): a mesma foto, na mesma posição, sem nitidez.
+        if root.has-wallpaper && (root.look.style == 0 || root.look.style >= 3): Image {
+            y: root.bar - root.height;
+            width: root.width;
+            height: root.height;
+            source: root.blurred;
+            image-fit: cover;
+        }
+        Rectangle {
+            background: root.look.style == 0 ? (Theme.dark ? #101010d8 : #eeeeeee0)
+                : root.look.style == 1 ? root.look.color
+                : root.look.color.with-alpha(root.look.opacity / 100);
+        }
+        if root.look.style == 4: Rectangle { background: #ffffff12; }
+        if root.windows-11 && root.look.line: Rectangle {
+            y: 0;
+            height: 1px;
+            background: Theme.dark ? #ffffff24 : #00000024;
+        }
+        HorizontalLayout {
+            padding-left: 13px;
+            spacing: 15px;
+            for icon in [@image-url("icons/grid-2x2.svg"), @image-url("icons/search.svg"), @image-url("icons/panels-top-left.svg")]: VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: icon;
+                    colorize: root.look.style == 0 && !Theme.dark ? #1b1b1b : #ffffff;
+                }
+            }
+            for app in [#e8b84b, #3f8ae0, #e2574c, #4caf6d]: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 17px;
+                    height: 17px;
+                    border-radius: 4px;
+                    background: app;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            for icon in root.scene == 6 ? [@image-url("icons/leaf.svg"), @image-url("icons/volume-2.svg")] : [@image-url("icons/chevron-up.svg"), @image-url("icons/volume-2.svg")]: VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 14px;
+                    height: 14px;
+                    source: icon;
+                    colorize: root.look.style == 0 && !Theme.dark ? #1b1b1b : #ffffff;
+                }
+            }
+            Text {
+                accessible-role: none;
+                text: "10:45";
+                color: root.look.style == 0 && !Theme.dark ? #1b1b1b : #ffffff;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            // O botão da área de trabalho é a faixa depois do risquinho.
+            Rectangle {
+                width: 8px;
+                if root.look.peek-button && !root.windows-11: Rectangle {
+                    x: 2px;
+                    width: 1px;
+                    background: root.look.style == 0 && !Theme.dark ? #00000050 : #ffffff80;
+                }
+            }
+        }
+    }
+    Rectangle {
+        border-width: 1px;
+        border-color: Theme.stroke;
+    }
+}
+
+// Programa, título ou classe de uma janela, e o que fazer com ela.
+component AddWindow inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in property <[string]> open-programs;
+    callback add(int, string);
+    property <int> by: 0;
+    function send(text: string) {
+        root.add(root.by, text);
+        written.text = "";
+    }
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    border-radius: 4px;
+    height: box.preferred-height;
+    box := VerticalLayout {
+        padding-left: 18px;
+        padding-right: 16px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 18px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 20px;
+                    height: 20px;
+                    source: @image-url("icons/plus.svg");
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 1px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.title;
+                    color: Theme.text;
+                    font-size: 14px;
+                }
+                Text {
+                    text: root.description;
+                    color: Theme.secondary;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    DropDown {
+                        width: 130px;
+                        model: [@tr("Programa"), @tr("Título"), @tr("Classe")];
+                        current-index <=> root.by;
+                    }
+                    written := TextBox {
+                        width: 220px;
+                        placeholder: root.by == 0 ? "chrome.exe" : root.by == 1 ? @tr("Parte do título") : @tr("Nome da classe");
+                        accepted(text) => { root.send(text); }
+                    }
+                    PrimaryButton {
+                        icon: @image-url("icons/plus.svg");
+                        text: @tr("Adicionar");
+                        clicked => { root.send(written.text); }
+                    }
+                }
+            }
+        }
+        // Quem não sabe o nome do arquivo escolhe entre os programas que estão abertos.
+        if root.by == 0 && root.open-programs.length > 0: HorizontalLayout {
+            padding-left: 38px;
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: @tr("Abertos agora:");
+                color: Theme.secondary;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            for program in root.open-programs: Rectangle {
+                accessible-role: button;
+                accessible-label: @tr("Adicionar {}", program);
+                accessible-action-default => { root.send(program); }
+                height: 26px;
+                width: name.preferred-width + 20px;
+                border-radius: 13px;
+                background: touch.has-hover ? Theme.control-hover : Theme.control;
+                border-width: 1px;
+                border-color: Theme.control-stroke;
+                name := Text {
+                    text: program;
+                    color: Theme.text;
+                    font-size: 12px;
+                }
+                touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.send(program); }
+                }
+            }
+        }
+    }
+}
+
+// Cor, estilo e o botão da área de trabalho (no Windows 11, a linha de cima) numa linha só, para as regras.
+component LookPicker inherits HorizontalLayout {
+    in property <BarLookItem> look;
+    in property <[string]> styles;
+    in property <string> name;
+    in property <bool> windows-11;
+    callback pick();
+    callback set-style(int);
+    callback set-peek(bool);
+    callback set-line(bool);
+    spacing: 8px;
+    if root.look.style != 0: Swatch {
+        look: root.look;
+        tip: @tr("Cor de {}", root.name);
+        clicked => { root.pick(); }
+    }
+    DropDown {
+        width: 150px;
+        model: root.styles;
+        current-index: root.look.style;
+        selected(style) => { root.set-style(style); }
+    }
+    if root.windows-11: ChevronButton {
+        icon: root.look.line ? @image-url("icons/eye.svg") : @image-url("icons/eye-off.svg");
+        tip: root.look.line ? @tr("Esconder a linha de cima") : @tr("Exibir a linha de cima");
+        clicked => { root.set-line(!root.look.line); }
+    }
+    if !root.windows-11: ChevronButton {
+        icon: root.look.peek-button ? @image-url("icons/eye.svg") : @image-url("icons/eye-off.svg");
+        tip: root.look.peek-button ? @tr("Esconder o botão Mostrar área de trabalho") : @tr("Exibir o botão Mostrar área de trabalho");
+        clicked => { root.set-peek(!root.look.peek-button); }
+    }
+}
+
+export component TaskbarPage inherits Rectangle {
+    in-out property <bool> on;
+    in property <BarNav> place;
+    property <int> scene: root.place.scene;
+    // Quanto falta para o menu ao lado parar: a página já nasce na largura final e só desliza.
+    in property <length> lag;
+    in-out property <bool> scene-on;
+    in property <BarLookItem> look;
+    // O mesmo de `look`, para os controles gravarem.
+    in-out property <int> style;
+    in-out property <bool> peek;
+    in-out property <bool> line;
+    // Com mais de um monitor: todos iguais, ou cada um com a própria aparência (e aí `monitor` é o da tela).
+    in-out property <bool> sync;
+    // "Iniciar com o Windows", a mesma chave das Configurações.
+    in-out property <bool> starts;
+    callback set-starts(bool);
+    in property <[string]> monitors;
+    in-out property <int> monitor;
+    property <bool> by-monitor: root.monitors.length > 1 && !root.sync;
+    in property <[BarWindowItem]> rules;
+    in property <[BarWindowItem]> ignored;
+    in property <[string]> open-programs;
+    // Outro programa aberto que também muda a barra.
+    in property <string> rival;
+    // "Efeitos de transparência" desligados no Windows: desfoque e acrílico viram uma cor lisa.
+    in property <bool> no-effects;
+    in property <bool> windows-11;
+    in property <image> wallpaper;
+    in property <image> blurred;
+    in property <bool> has-wallpaper;
+    in property <bool> running;
+    // O Explorer caiu duas vezes seguidas e o Kage parou de mexer na barra.
+    in property <bool> resting;
+    // A barra do Windows 11 não deixou o Kage entrar.
+    in property <bool> stuck;
+    in property <string> usage;
+    callback set-on(bool);
+    callback set-scene-on(bool);
+    callback set-style(int);
+    callback set-opacity(float);
+    // Arrastando: a barra acompanha antes de gravar.
+    callback try-opacity(float);
+    callback set-blur(float);
+    callback try-blur(float);
+    callback slide-dropped();
+    callback set-peek(bool);
+    callback set-line(bool);
+    callback set-sync(bool);
+    callback select-monitor(int);
+    callback copy-to-all();
+    // -1 é a cor da situação; daí em diante, a regra.
+    callback pick-color(int);
+    callback add-rule(int, string);
+    callback set-rule-style(int, int);
+    callback set-rule-peek(int, bool);
+    callback set-rule-line(int, bool);
+    callback set-rule-away(int, bool);
+    callback remove-rule(int);
+    callback add-ignored(int, string);
+    callback remove-ignored(int);
+    callback close-rival();
+    callback open-windows-colors();
+    callback open-log();
+    callback restart();
+    callback try-again();
+    callback restore();
+    property <[string]> styles: [@tr("Normal"), @tr("Opaco"), @tr("Transparente"), @tr("Desfoque"), @tr("Acrílico")];
+    property <[string]> kinds: [@tr("Programa"), @tr("Título"), @tr("Classe")];
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px + root.lag;
+        padding-top: 22px;
+        spacing: 0px;
+        // A chave de tudo fica com o título da aba; a de cada situação, no cartão dela.
+        HorizontalLayout {
+            spacing: 24px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Text {
+                    text: @tr("Barra de tarefas");
+                    color: Theme.text;
+                    font-size: 26px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.on ? @tr("Escolha como a barra do Windows fica em cada situação.") : @tr("Desligada: a barra está como o Windows desenha.");
+                    color: Theme.secondary;
+                    font-size: 13px;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ToggleSwitch {
+                    checked <=> root.on;
+                    toggled(v) => { root.set-on(v); }
+                }
+            }
+        }
+        Rectangle { height: 18px; }
+        HorizontalLayout {
+            height: 40px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 18px;
+                    height: 18px;
+                    source: @image-url("icons/panel-bottom.svg");
+                }
+            }
+            Text {
+                text: root.place.label;
+                color: Theme.text;
+                font-size: 19px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.place.about;
+                color: Theme.secondary;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.by-monitor && root.scene <= 6: VerticalLayout {
+                alignment: center;
+                Segmented {
+                    width: root.monitors.length * (root.monitors.length > 4 ? 40px : 92px);
+                    options: root.monitors;
+                    selected <=> root.monitor;
+                    changed(i) => { root.select-monitor(i); }
+                }
+            }
+        }
+        Rectangle { height: 8px; }
+        Rectangle {
+            height: 1px;
+            background: Theme.stroke;
+        }
+        // Sem layout em volta: o conteúdo curto não encolhe a área e não empurra o cabeçalho.
+        Rectangle {
+            vertical-stretch: 1;
+            scroll := Flickable {
+                property <int> shown: root.scene;
+                changed shown => { self.content-y = 0; }
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                content-height: page.preferred-height;
+                page := VerticalLayout {
+                    width: scroll.width;
+                    padding-top: 20px;
+                    padding-bottom: 24px;
+                    spacing: 0px;
+                    if root.rival != "": VerticalLayout {
+                        padding-bottom: 16px;
+                        SettingsCard {
+                            icon: @image-url("icons/triangle-alert.svg");
+                            title: @tr("O {} também está mudando a barra", root.rival);
+                            description: @tr("Com os dois abertos, a barra pode piscar. Deixe só um.");
+                            SecondaryButton {
+                                icon: @image-url("icons/x.svg");
+                                text: @tr("Fechar o {}", root.rival);
+                                clicked => { root.close-rival(); }
+                            }
+                        }
+                    }
+                    if root.resting: VerticalLayout {
+                        padding-bottom: 16px;
+                        SettingsCard {
+                            icon: @image-url("icons/pause.svg");
+                            title: @tr("A barra está em pausa");
+                            description: @tr("O Explorer do Windows reiniciou duas vezes seguidas.");
+                            SecondaryButton {
+                                icon: @image-url("icons/refresh-cw.svg");
+                                text: @tr("Tentar de novo");
+                                clicked => { root.try-again(); }
+                            }
+                        }
+                    }
+                    if root.no-effects && root.scene <= 6 && root.look.style >= 3: VerticalLayout {
+                        padding-bottom: 16px;
+                        SettingsCard {
+                            icon: @image-url("icons/triangle-alert.svg");
+                            title: @tr("Os efeitos de transparência do Windows estão desligados");
+                            description: @tr("Sem eles, o desfoque e o acrílico não aparecem.");
+                            SecondaryButton {
+                                icon: @image-url("icons/external-link.svg");
+                                text: @tr("Abrir Configurações");
+                                clicked => { root.open-windows-colors(); }
+                            }
+                        }
+                    }
+                    if root.windows-11 && root.scene <= 6: VerticalLayout {
+                        padding-bottom: 16px;
+                        SettingsCard {
+                            icon: root.stuck ? @image-url("icons/triangle-alert.svg") : @image-url("icons/info.svg");
+                            title: root.stuck ? @tr("O Kage não conseguiu mudar a barra") : @tr("Em teste no Windows 11");
+                            description: root.stuck ? @tr("Esta versão do Windows 11 ainda não deixa. O registro, em Avançado, diz o motivo.")
+                                : @tr("A barra do Windows 11 é outra e pode ignorar alguns estilos.");
+                        }
+                    }
+                    if root.monitors.length > 1 && root.scene <= 6: VerticalLayout {
+                        padding-bottom: 16px;
+                        SettingsCard {
+                            icon: @image-url("icons/link.svg");
+                            title: @tr("Sincronizar os monitores");
+                            description: root.sync ? @tr("As barras ficam sempre iguais e mudam juntas.") : @tr("Cada monitor tem a própria aparência e segue só as janelas dele.");
+                            if !root.sync: SecondaryButton {
+                                icon: @image-url("icons/copy.svg");
+                                text: @tr("Usar em todos");
+                                clicked => { root.copy-to-all(); }
+                            }
+                            ToggleSwitch {
+                                checked <=> root.sync;
+                                toggled(v) => { root.set-sync(v); }
+                            }
+                        }
+                    }
+                    if root.scene <= 6: BarPreview {
+                        height: 200px;
+                        scene: root.scene;
+                        look: root.look;
+                        wallpaper: root.wallpaper;
+                        blurred: root.blurred;
+                        has-wallpaper: root.has-wallpaper;
+                        windows-11: root.windows-11;
+                    }
+                    if root.scene <= 6: Rectangle { height: 16px; }
+                    if root.scene >= 1 && root.scene <= 6: SettingsCard {
+                        icon: @image-url("icons/power.svg");
+                        title: @tr("Mudar a barra nesta situação");
+                        description: @tr("Desligado, a barra continua como estava.");
+                        ToggleSwitch {
+                            checked <=> root.scene-on;
+                            toggled(v) => { root.set-scene-on(v); }
+                        }
+                    }
+                    if root.scene <= 6 && (root.scene == 0 || root.scene-on): VerticalLayout {
+                        SettingsCard {
+                            icon: @image-url("icons/brush.svg");
+                            title: @tr("Estilo");
+                            description: root.look.style == 0 ? @tr("Como o Windows desenha.")
+                                : root.look.style == 1 ? @tr("Uma cor lisa, sem nada por trás.")
+                                : root.look.style == 2 ? @tr("O wallpaper aparece nítido atrás da barra.")
+                                : root.look.style == 3 ? @tr("O que está atrás aparece desfocado.")
+                                : @tr("Desfoque com textura, como nos menus do Windows.");
+                            Segmented {
+                                width: Math.clamp(root.width - 440px, 460px, 520px);
+                                options: root.styles;
+                                selected <=> root.style;
+                                changed(i) => { root.set-style(i); }
+                            }
+                        }
+                        if root.look.style != 0: SettingsCard {
+                            icon: @image-url("icons/palette.svg");
+                            title: @tr("Cor");
+                            description: root.look.hex;
+                            Swatch {
+                                look: root.look;
+                                tip: @tr("Escolher a cor");
+                                clicked => { root.pick-color(-1); }
+                            }
+                            SecondaryButton {
+                                icon: @image-url("icons/pipette.svg");
+                                text: @tr("Escolher a cor");
+                                clicked => { root.pick-color(-1); }
+                            }
+                        }
+                        if root.look.style >= 2: SettingsCard {
+                            icon: @image-url("icons/droplets.svg");
+                            title: @tr("Opacidade da cor");
+                            description: @tr("{}%. Em 0% a cor some e fica só o efeito.", Math.round(opacity.shown));
+                            opacity := RangeSlider {
+                                width: 240px;
+                                value: root.look.opacity;
+                                changed shown => { if self.held { root.try-opacity(self.shown); } }
+                                // A rolagem da página pode tomar o gesto no meio, e aí não vem `released`.
+                                changed held => { if !self.held { root.slide-dropped(); } }
+                                released(v) => { root.set-opacity(v); }
+                            }
+                        }
+                        // No Windows 10 o desfoque simples tem um raio só.
+                        if root.windows-11 && root.look.style == 3: SettingsCard {
+                            icon: @image-url("icons/blend.svg");
+                            title: @tr("Força do desfoque");
+                            description: @tr("{}. Quanto maior, menos nítido o que está atrás.", Math.round(radius.shown));
+                            radius := RangeSlider {
+                                width: 240px;
+                                maximum: 50;
+                                value: root.look.blur;
+                                changed shown => { if self.held { root.try-blur(self.shown); } }
+                                changed held => { if !self.held { root.slide-dropped(); } }
+                                released(v) => { root.set-blur(v); }
+                            }
+                        }
+                        if root.windows-11: SettingsCard {
+                            icon: @image-url("icons/panel-top.svg");
+                            title: @tr("Linha de cima");
+                            description: @tr("O traço fino entre a barra e a tela.");
+                            ToggleSwitch {
+                                checked <=> root.line;
+                                toggled(v) => { root.set-line(v); }
+                            }
+                        }
+                        // O Windows 11 já vem sem o risquinho.
+                        if !root.windows-11: SettingsCard {
+                            icon: @image-url("icons/monitor.svg");
+                            title: @tr("Botão Mostrar área de trabalho");
+                            description: @tr("O risquinho no fim da barra, que mostra a área de trabalho.");
+                            ToggleSwitch {
+                                checked <=> root.peek;
+                                toggled(v) => { root.set-peek(v); }
+                            }
+                        }
+                    }
+                    // Regras: só estas duas situações olham para as janelas.
+                    if (root.scene == 1 || root.scene == 2) && root.scene-on: VerticalLayout {
+                        SectionHeader { text: @tr("Aparência por programa"); }
+                        AddWindow {
+                            title: @tr("Adicionar um programa");
+                            description: @tr("Com ele na frente, a barra usa a aparência dele.");
+                            open-programs: root.open-programs;
+                            add(by, text) => { root.add-rule(by, text); }
+                        }
+                        for rule[i] in root.rules: VerticalLayout {
+                            SettingsCard {
+                                icon: @image-url("icons/app-window.svg");
+                                title: rule.text;
+                                description: root.kinds[rule.by];
+                                LookPicker {
+                                    look: rule.look;
+                                    styles: root.styles;
+                                    name: rule.text;
+                                    windows-11: root.windows-11;
+                                    pick => { root.pick-color(i); }
+                                    set-style(style) => { root.set-rule-style(i, style); }
+                                    set-peek(v) => { root.set-rule-peek(i, v); }
+                                    set-line(v) => { root.set-rule-line(i, v); }
+                                }
+                                ChevronButton {
+                                    icon: @image-url("icons/trash.svg");
+                                    tip: @tr("Tirar {}", rule.text);
+                                    clicked => { root.remove-rule(i); }
+                                }
+                            }
+                            if root.scene == 2: SettingsCard {
+                                title: @tr("Quando não está em foco");
+                                description: @tr("Outra aparência com {} maximizado atrás de outra janela.", rule.text);
+                                indent: true;
+                                if rule.away-on: LookPicker {
+                                    look: rule.away;
+                                    styles: root.styles;
+                                    name: rule.text;
+                                    windows-11: root.windows-11;
+                                    pick => { root.pick-color(1000 + i); }
+                                    set-style(style) => { root.set-rule-style(1000 + i, style); }
+                                    set-peek(v) => { root.set-rule-peek(1000 + i, v); }
+                                    set-line(v) => { root.set-rule-line(1000 + i, v); }
+                                }
+                                ToggleSwitch {
+                                    checked: rule.away-on;
+                                    toggled(v) => { root.set-rule-away(i, v); }
+                                }
+                            }
+                        }
+                    }
+                    if root.scene == 7: VerticalLayout {
+                        AddWindow {
+                            title: @tr("Ignorar uma janela");
+                            description: @tr("Para programas que ficam sempre por cima ou escondidos.");
+                            open-programs: root.open-programs;
+                            add(by, text) => { root.add-ignored(by, text); }
+                        }
+                        for item[i] in root.ignored: SettingsCard {
+                            icon: @image-url("icons/eye-off.svg");
+                            title: item.text;
+                            description: root.kinds[item.by];
+                            ChevronButton {
+                                icon: @image-url("icons/trash.svg");
+                                tip: @tr("Tirar {}", item.text);
+                                clicked => { root.remove-ignored(i); }
+                            }
+                        }
+                        if root.ignored.length == 0: EmptyState {
+                            height: 260px;
+                            icon: @image-url("icons/eye-off.svg");
+                            title: @tr("Nenhuma janela ignorada");
+                            description: @tr("Todas contam como janela aberta ou maximizada.");
+                        }
+                    }
+                    if root.scene == 8: VerticalLayout {
+                        SettingsCard {
+                            icon: @image-url("icons/play.svg");
+                            title: @tr("Iniciar com o Windows");
+                            description: @tr("O Kage abre junto com o Windows, e a barra já entra com a sua aparência.");
+                            ToggleSwitch {
+                                checked <=> root.starts;
+                                toggled(v) => { root.set-starts(v); }
+                            }
+                        }
+                        SettingsCard {
+                            icon: @image-url("icons/cpu.svg");
+                            title: root.running ? @tr("Funcionando") : @tr("Parado");
+                            description: root.running ? @tr("{}. Ctrl+Alt+Shift+F1 refaz a barra.", root.usage)
+                                : root.on ? @tr("O processo da barra foi fechado. Reiniciar abre de novo.")
+                                : @tr("Ligue a chave no alto da tela para a barra mudar.");
+                            SecondaryButton {
+                                enabled: root.on;
+                                icon: @image-url("icons/refresh-cw.svg");
+                                text: @tr("Reiniciar");
+                                clicked => { root.restart(); }
+                            }
+                        }
+                        SettingsCard {
+                            icon: @image-url("icons/file-text.svg");
+                            title: @tr("Registro");
+                            description: @tr("O que a barra está vendo agora: monitores, janelas e a situação de cada um.");
+                            SecondaryButton {
+                                icon: @image-url("icons/file-text.svg");
+                                text: @tr("Abrir registro");
+                                clicked => { root.open-log(); }
+                            }
+                        }
+                        SettingsCard {
+                            icon: @image-url("icons/rotate-ccw.svg");
+                            title: @tr("Voltar ao padrão");
+                            description: @tr("Desfaz as aparências, as regras e as janelas ignoradas.");
+                            SecondaryButton {
+                                icon: @image-url("icons/rotate-ccw.svg");
+                                text: @tr("Restaurar padrão");
+                                danger: true;
+                                clicked => { root.restore(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

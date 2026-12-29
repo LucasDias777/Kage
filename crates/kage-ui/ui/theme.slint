@@ -1,5 +1,6 @@
 // Cores e dados compartilhados pela janela do Kage.
-// Escuro: azul-acinzentado do Kage. Claro: Windows 11. Com fundo de imagem (diálogo Tema),
+// Escuro: preto neutro, a escada do Pulso. Claro: cinza neutro. O destaque é o laranja da marca, mais fechado
+// onde leva letra branca (o da logo, #ff5010, não dá contraste). Com fundo de imagem (diálogo Tema),
 // as superfícies ficam translúcidas por cima do véu.
 
 export struct WallpaperItem {
@@ -74,6 +75,19 @@ export struct CarouselItem {
     picked: bool,
 }
 
+// A página de uma grade (pages.rs).
+export struct PageInfo {
+    // Contando de 1.
+    page: int,
+    pages: int,
+    // Quantos itens a lista inteira tem, com o filtro e a busca.
+    total: int,
+    // Os números da barra; 0 é o salto entre dois deles.
+    numbers: [int],
+    // "31 a 60 de 132 wallpapers".
+    summary: string,
+}
+
 export struct NavCount {
     label: string,
     count: int,
@@ -126,6 +140,39 @@ export struct AppRuleItem {
     action: int,
 }
 
+// Uma aparência da barra de tarefas. Estilo: 0 normal, 1 opaco, 2 transparente, 3 desfoque, 4 acrílico.
+export struct BarLookItem {
+    style: int,
+    // Só a cor; a opacidade vai à parte, de 0 a 100.
+    color: color,
+    opacity: float,
+    hex: string,
+    peek-button: bool,
+    // Só no Windows 11: a linha de cima e o raio do desfoque.
+    line: bool,
+    blur: float,
+}
+
+// Uma linha do menu da barra de tarefas. `scene`: 0 a 6 são as situações; 7, janelas ignoradas; 8, avançado.
+export struct BarNav {
+    scene: int,
+    label: string,
+    // Muda a barra: ganha o sinal de certo no menu.
+    on: bool,
+    note: string,
+    about: string,
+}
+
+// Uma janela reconhecida pelo programa (0), título (1) ou classe (2), com a aparência dela quando é regra.
+export struct BarWindowItem {
+    by: int,
+    text: string,
+    look: BarLookItem,
+    // Maximizada fora de foco com outra aparência.
+    away-on: bool,
+    away: BarLookItem,
+}
+
 // Último aperto do mouse, avisado pelo main.rs: um campo de texto solta o teclado quando ele cai fora.
 export global Pointer {
     in property <int> presses;
@@ -133,11 +180,17 @@ export global Pointer {
     in property <length> y;
 }
 
-// Ícones que se repetem em cada card, prontos no tamanho da tela (main.rs): SVG é desenhado de novo a
-// cada quadro, e com dezenas à vista a rolagem sentia.
+// Imagens prontas no tamanho exato da tela (main.rs). Os ícones de cada card, porque SVG é desenhado de
+// novo a cada quadro, e com dezenas à vista a rolagem sentia; a marca, porque o Slint reduz sem filtro e
+// ela sairia serrilhada.
 export global Drawn {
     in property <image> options;
     in property <image> star;
+    // A logo do tema de agora: a da barra de título (24 px) e a do Sobre (48 px).
+    in property <image> logo;
+    in property <image> big-logo;
+    // O símbolo no cartão de atualização (36 px).
+    in property <image> symbol;
 }
 
 // Busca nas configurações: os cartões se escondem sozinhos quando o texto não é deles.
@@ -152,40 +205,40 @@ export global Theme {
     in-out property <bool> glass: false;
     // Tempo da barrinha da opção selecionada até a próxima.
     out property <duration> slide: 220ms;
-    out property <color> solid: dark ? #0e1317 : #f3f3f3;
+    out property <color> solid: dark ? #0a0a0a : #f5f5f7;
     out property <color> base: glass ? transparent : solid;
-    out property <color> veil: dark ? #0e1317c8 : #f3f3f3cc;
-    out property <color> pane: glass ? (dark ? #121a2190 : #eeeeee99) : (dark ? #121a21 : #eeeeee);
-    out property <color> card: glass ? (dark ? #18212ad0 : #fbfbfbd8) : (dark ? #18212a : #fbfbfb);
-    out property <color> card-hover: dark ? #1f2a34 : #f5f5f5;
-    out property <color> selected: dark ? #1e2a36 : #e6ecf3;
-    out property <color> stroke: dark ? #2c3a46 : #e0e0e0;
-    out property <color> text: dark ? #ffffff : #1b1b1b;
-    out property <color> secondary: dark ? #c5cad0 : #5d5d5d;
-    out property <color> muted: dark ? #8b939b : #8a8a8a;
-    out property <color> accent: dark ? #3d6e9e : #005fb8;
-    out property <color> accent-hover: dark ? #4779ab : #1a6fc0;
-    out property <color> accent-text: dark ? #7fb4eb : #005fb8;
-    out property <color> accent-soft: dark ? #26415c : #d6e6f7;
-    out property <color> link: dark ? #6f9dcc : #005fb8;
+    out property <color> veil: dark ? #0a0a0ac8 : #f5f5f7cc;
+    out property <color> pane: glass ? (dark ? #10101090 : #eeeef099) : (dark ? #101010 : #eeeef0);
+    out property <color> card: glass ? (dark ? #171717d0 : #ffffffd8) : (dark ? #171717 : #ffffff);
+    out property <color> card-hover: dark ? #202020 : #f0f0f2;
+    out property <color> selected: dark ? #242424 : #e4e4e8;
+    out property <color> stroke: dark ? #2a2a2a : #dedee3;
+    out property <color> text: dark ? #f0f0f2 : #1d1d1f;
+    out property <color> secondary: dark ? #c8c8c8 : #4a4a4f;
+    out property <color> muted: dark ? #8f8f8f : #6b6b6b;
+    out property <color> accent: #d4430c;
+    out property <color> accent-hover: #bf3a06;
+    out property <color> accent-text: dark ? #ff5010 : #bf3a06;
+    out property <color> accent-soft: dark ? #33180d : #fde6dc;
+    out property <color> link: dark ? #ff5010 : #bf3a06;
     out property <color> danger: dark ? #e86a6a : #c42b1c;
     out property <color> overlay: dark ? #000000a0 : #00000050;
     // Controles
-    out property <color> control: dark ? #252f38 : #fbfbfb;
-    out property <color> control-hover: dark ? #2b3640 : #f6f6f6;
-    out property <color> control-pressed: dark ? #212a32 : #f0f0f0;
-    out property <color> control-stroke: dark ? #303c47 : #e5e5e5;
-    out property <color> field-focus: dark ? #10171c : #ffffff;
-    out property <color> field-underline: dark ? #8a949c : #868686;
-    out property <color> track: dark ? #9aa0a6 : #8a8a8a;
-    out property <color> flyout: dark ? #1f2a33 : #f9f9f9;
+    out property <color> control: dark ? #252525 : #ffffff;
+    out property <color> control-hover: dark ? #303030 : #f5f5f7;
+    out property <color> control-pressed: dark ? #1e1e1e : #ececef;
+    out property <color> control-stroke: dark ? #383838 : #d2d2d7;
+    out property <color> field-focus: dark ? #0f0f0f : #ffffff;
+    out property <color> field-underline: dark ? #808080 : #86868b;
+    out property <color> track: dark ? #9a9a9a : #86868b;
+    out property <color> flyout: dark ? #1c1c1c : #fbfbfc;
     // Item de menu sob o mouse: um pouco mais claro (ou escuro) que o fundo do menu.
-    out property <color> menu-hover: dark ? #2c3a46 : #ebebeb;
-    out property <color> menu-pressed: dark ? #27333e : #e2e2e2;
+    out property <color> menu-hover: dark ? #2c2c2c : #ececef;
+    out property <color> menu-pressed: dark ? #242424 : #e2e2e6;
     // Diálogos
-    out property <color> dialog: dark ? #1b242c : #f9f9f9;
-    out property <color> dialog-card: dark ? #222c35 : #ffffff;
-    out property <color> dialog-footer: dark ? #141b21 : #f3f3f3;
+    out property <color> dialog: dark ? #161616 : #fafafb;
+    out property <color> dialog-card: dark ? #1f1f1f : #ffffff;
+    out property <color> dialog-footer: dark ? #0f0f0f : #f0f0f2;
     // Fundo das prévias de skin: escuro nos dois temas, como uma área de trabalho.
-    out property <color> preview: #1c1e26;
+    out property <color> preview: #1a1a1a;
 }

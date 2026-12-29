@@ -6,12 +6,14 @@
 
 #![windows_subsystem = "windows"]
 
+mod bar;
 mod carousel;
 mod engine;
 mod files;
 mod frame;
 mod monitors;
 mod notes;
+mod pages;
 mod pictures;
 mod place;
 mod search;
@@ -31,12 +33,13 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use kage_core::{
-    AppAction, AppRule, Arrangement, Backdrop, Config, Fit, Language, Look, MAX_ACTIVE_SKINS, MediaKind, Rule, Scope,
-    SideMenu, SkinAnchor, SkinEntry, SkinHover, SkinLayer, ThemeChoice, Wallpaper, skin_key, t, tf,
+    AppAction, AppRule, Arrangement, Backdrop, BarLook, BarRule, BarScene, BarScenes, BarStyle, Config, Fit, Language, Look, MAX_ACTIVE_SKINS, MediaKind, Rule, Scope,
+    SideMenu, SkinAnchor, SkinEntry, SkinHover, SkinLayer, Taskbar, ThemeChoice, Wallpaper, WindowBy, WindowMatch, skin_key, t, tf,
 };
 use kage_skins::OptionKind;
 use files::{Done, Jobs, Leave};
-use pictures::{Frame, Gallery, Picture, Pictured};
+use pages::Page;
+use pictures::{Frame, Picture, Pictured};
 use skinlist::{Filter, SkinGroup};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -61,6 +64,9 @@ struct State {
     /// 0 todos, 1 vídeos, 2 imagens, 3 GIFs.
     filter: i32,
     search: String,
+    /// Página da biblioteca e a das skins, contando de 0.
+    page: usize,
+    skin_page: usize,
     /// Wallpaper clicado, esperando a escolha do monitor.
     pending: Option<String>,
     /// Wallpaper do menu do card (Sobre, Customizar, Editar).
@@ -74,6 +80,12 @@ struct State {
     /// Skin aberta na visualização: o motor a desenha enquanto isto existir.
     skin_preview: Option<engine::SkinPreview>,
     adding: Adding,
+    /// Linha aberta na aba Barra de tarefas: uma situação, ou `bar::IGNORED` e `bar::ADVANCED`.
+    bar_place: i32,
+    /// O monitor que a aba mostra quando cada um tem a própria aparência.
+    bar_monitor: Option<String>,
+    /// De quem é a cor aberta no seletor: -1 a situação, 0 em diante a regra, ou [`NOT_PICKING`].
+    bar_picking: i32,
 }
 
 /// O que está aberto no modal "Adicionar".
@@ -104,8 +116,15 @@ const HOVERS: [SkinHover; 4] = [SkinHover::None, SkinHover::Hide, SkinHover::Fad
 /// Altura do centro de uma skin recém-ligada, em percentual da altura da tela. Vale igual para o
 /// Relógio que já vem ligado e para a skin ligada pela aba Skins.
 const NEW_SKIN_HEIGHT: f32 = 35.0;
+/// Os diálogos Sobre o Kage e Carrossel (`dialog` no app.slint).
+const ABOUT_DIALOG: i32 = 9;
+const CAROUSEL_DIALOG: i32 = 13;
+/// Nenhuma cor da barra de tarefas aberta no seletor.
+const NOT_PICKING: i32 = -2;
 /// Quanto esperar os cards pararem de mudar de tamanho para refazer as fotos.
 const CARDS_SETTLE: Duration = Duration::from_millis(120);
+/// Quanto a grade precisa ficar quieta para adiantar a página seguinte.
+const CALM_AFTER: Duration = Duration::from_millis(500);
 /// Quanto esperar a janela parar de mexer para guardar o tamanho e a posição.
 const PLACE_SETTLES: Duration = Duration::from_millis(600);
 
@@ -144,6 +163,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let toast_timer = Rc::new(Timer::default());
     wire(&ui, &state, &toast_timer);
+    wire_bar(&ui, &state, &toast_timer);
     wire_updates(&ui, &state, &toast_timer);
 
     clean_old_previews();
@@ -170,6 +190,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let watched = state.clone();
     status_timer.start(TimerMode::Repeated, Duration::from_secs(2), move || {
         let Some(ui) = weak.upgrade() else { return };
+        if ui.get_tab() == 2 && !ui.get_settings_open() && ui.get_dialog() == 0 {
+            update_monitors(&ui, &watched);
+        }
         update_engine_status(&ui);
         let changed_on_disk = {
             let s = watched.borrow();
@@ -187,7 +210,7 @@ fn main() -> Result<(), slint::PlatformError> {
             // O carrossel trocou o wallpaper: o fundo "Dinâmico" acompanha.
             spawn_backdrop(&ui, &watched.borrow());
         }
-        ui.set_dark(theme::is_dark(watched.borrow().config.general.theme));
+        use_theme(&ui, theme::is_dark(watched.borrow().config.general.theme));
     });
     update_engine_status(&ui);
     // A janela do winit só existe depois que o laço de eventos começa: aí entram a sombra e o
@@ -287,6 +310,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {
             remember_place(&ui, &closing);
+            ui.invoke_forget_bar_color();
         }
         let _ = slint::quit_event_loop();
         slint::CloseRequestResponse::HideWindow
@@ -302,6 +326,31 @@ fn speak(ui: &App, language: Language) {
     let times: Vec<SharedString> = (0..carousel::TIMES.len()).map(|i| carousel::time_label(i).into()).collect();
     ui.set_carousel_times(ModelRc::new(VecModel::from(times)));
     ui.set_release_notes(release_notes_model());
+}
+
+/// Outra página, outro filtro ou outra busca: só a biblioteca muda.
+fn turn_library(ui: &App, state: &Shared, change: impl FnOnce(&mut State)) {
+    let mut s = state.borrow_mut();
+    change(&mut s);
+    s.page = Page::new(s.page, found_wallpapers(&s).len()).index;
+    drop(s);
+    refresh_library(ui, &state.borrow());
+}
+
+/// O mesmo, na aba Skins.
+fn turn_skins(ui: &App, state: &Shared, change: impl FnOnce(&mut State)) {
+    let mut s = state.borrow_mut();
+    change(&mut s);
+    s.skin_page = Page::new(s.skin_page, found_skins(&s).len()).index;
+    drop(s);
+    refresh_skins(ui, &state.borrow());
+}
+
+/// A skin aberta e as telas onde ela está.
+fn show_open_skin(ui: &App, state: &Shared) {
+    let s = state.borrow();
+    refresh_monitors(ui, &s);
+    refresh_open_skin(ui, &s);
 }
 
 fn config_mtime() -> Option<SystemTime> {
@@ -404,6 +453,8 @@ fn load_state() -> State {
         skin_instance: 0,
         filter: 0,
         search: String::new(),
+        page: 0,
+        skin_page: 0,
         pending: None,
         menu_target: None,
         known_mtime: config_mtime(),
@@ -411,6 +462,9 @@ fn load_state() -> State {
         leaving: HashSet::new(),
         skin_preview: None,
         adding: Adding::default(),
+        bar_place: 0,
+        bar_monitor: None,
+        bar_picking: NOT_PICKING,
     }
 }
 
@@ -512,18 +566,31 @@ fn thumbnail(w: &Wallpaper) -> (Image, bool) {
 }
 
 impl Pictured for WallpaperItem {
+    fn same(&self, other: &Self) -> bool {
+        (&self.id, &self.title, &self.kind, self.in_use) == (&other.id, &other.title, &other.kind, other.in_use)
+    }
+
     fn show(&mut self, picture: Picture) {
         (self.thumb, self.has_thumb, self.waiting) = card_picture(picture);
     }
 }
 
 impl Pictured for CarouselItem {
+    fn same(&self, other: &Self) -> bool {
+        (&self.title, self.picked) == (&other.title, other.picked)
+    }
+
     fn show(&mut self, picture: Picture) {
         (self.thumb, self.has_thumb, _) = card_picture(picture);
     }
 }
 
 impl Pictured for SkinCard {
+    fn same(&self, other: &Self) -> bool {
+        let look = |c: &Self| (c.key.clone(), c.name.clone(), c.suite.clone(), c.screens.clone(), c.active, c.favorite);
+        look(self) == look(other)
+    }
+
     fn show(&mut self, picture: Picture) {
         (self.preview, self.has_preview, self.waiting) = card_picture(picture);
     }
@@ -538,12 +605,56 @@ fn card_picture(picture: Picture) -> (Image, bool, bool) {
     }
 }
 
-/// Ícones dos cards e fotos das grades no tamanho da tela em que a janela está.
+/// Claro ou escuro. A logo é outra em cada um.
+fn use_theme(ui: &App, dark: bool) {
+    if ui.get_dark() != dark {
+        ui.set_dark(dark);
+        draw_brand(ui, None);
+    }
+}
+
+/// A marca no tamanho exato desta tela: a logo da barra de título e, com eles abertos, a do Sobre e o
+/// símbolo do cartão de atualização.
+fn draw_brand(ui: &App, new_scale: Option<f32>) {
+    const TITLE: f32 = 24.0;
+    const ABOUT: f32 = 48.0;
+    const CARD: f32 = 36.0;
+    thread_local! {
+        static SCALE: Cell<f32> = const { Cell::new(1.0) };
+        /// O tema e a escala em que cada peça já está pronta.
+        static DONE: Cell<[(bool, f32); 3]> = const { Cell::new([(false, 0.0); 3]) };
+    }
+    if let Some(scale) = new_scale {
+        SCALE.set(scale);
+    }
+    let (dark, scale, drawn) = (ui.get_dark(), SCALE.get(), ui.global::<Drawn>());
+    let logo: &[u8] = if dark {
+        include_bytes!("../../../assets/brand/kage-logo-escuro.webp")
+    } else {
+        include_bytes!("../../../assets/brand/kage-logo-claro.webp")
+    };
+    let symbol = include_bytes!("../../../assets/brand/kage-icon-256.png");
+    let mut done = DONE.get();
+    let mut missing = |place: usize, needed: bool| needed && std::mem::replace(&mut done[place], (dark, scale)) != (dark, scale);
+    if missing(0, true) {
+        drawn.set_logo(pictures::reduced(logo, TITLE, scale));
+    }
+    if missing(1, ui.get_dialog() == ABOUT_DIALOG) {
+        drawn.set_big_logo(pictures::reduced(logo, ABOUT, scale));
+    }
+    if missing(2, ui.get_update_card() != 0) {
+        drawn.set_symbol(pictures::reduced(symbol, CARD, scale));
+    }
+    DONE.set(done);
+}
+
+/// Ícones dos cards, a marca e as fotos das grades no tamanho da tela em que a janela está.
 fn use_scale(ui: &App, scale: f32) {
     pictures::set_scale(scale);
     let drawn = ui.global::<Drawn>();
     drawn.set_options(pictures::icon(include_str!("../ui/icons/sliders-vertical.svg"), 17.0, scale));
     drawn.set_star(pictures::icon(include_str!("../ui/icons/star.svg"), 16.0, scale));
+    draw_brand(ui, Some(scale));
 }
 
 /// Fim do nome das prévias de agora. O `-d` separa das antigas (fundo pintado, desenho fora do meio,
@@ -769,15 +880,90 @@ fn item_for_alpha(alpha: u8) -> i32 {
     if alpha <= 1 { 10 } else { ((255.0 - alpha as f32) * 9.0 / 230.0).round().clamp(0.0, 9.0) as i32 }
 }
 
+/// Põe na tela tudo o que vem da configuração. Quem muda uma parte só chama a dela.
 fn refresh(ui: &App, s: &State) {
-    let cfg = &s.config;
     pictures::look_again();
-    ui.set_dark(theme::is_dark(cfg.general.theme));
-    ui.set_theme_choice(theme_index(cfg.general.theme));
+    refresh_theme(ui, s);
+    refresh_library(ui, s);
+    refresh_monitors(ui, s);
+    refresh_carousel(ui, s);
+    refresh_adding(ui, s);
+    refresh_performance(ui, s);
+    refresh_skins(ui, s);
+    refresh_open_skin(ui, s);
+    refresh_bar(ui, s);
 
-    // Fundo da janela (diálogo Tema)
+    // Geral e sistema
+    let general = &s.config.general;
+    ui.set_start_with_windows(startup::is_enabled(&engine::exe_path()));
+    ui.set_check_updates(general.check_updates);
+    ui.set_tray_icon(general.tray_icon);
+    ui.set_window_opening(general.center_window as i32);
+    ui.set_data_path(kage_core::data_dir().display().to_string().into());
+}
+
+/// Troca uma lista da tela só quando ela mudou: lista nova refaz tudo o que a mostra.
+fn show_list<T: Clone + PartialEq + 'static>(shown: ModelRc<T>, rows: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
+    show_list_by(shown, rows, T::eq, set);
+}
+
+/// O mesmo, dizendo o que é um item igual: quem tem foto não pode ser comparado inteiro.
+fn show_list_by<T: Clone + 'static>(shown: ModelRc<T>, rows: Vec<T>, same: impl Fn(&T, &T) -> bool, set: impl FnOnce(ModelRc<T>)) {
+    if shown.row_count() != rows.len() || !shown.iter().zip(&rows).all(|(old, new)| same(&old, new)) {
+        set(ModelRc::new(VecModel::from(rows)));
+    }
+}
+
+/// Troca uma imagem da tela só quando ela é outra.
+fn show_image(shown: Image, image: Image, set: impl FnOnce(Image)) {
+    if !pictures::same_image(&shown, &image) {
+        set(image);
+    }
+}
+
+/// Troca a barra das páginas só quando ela mudou.
+fn show_pages(shown: PageInfo, pages: PageInfo, set: impl FnOnce(PageInfo)) {
+    if (shown.page, shown.pages, shown.total, &shown.summary) != (pages.page, pages.pages, pages.total, &pages.summary) {
+        set(pages);
+    }
+}
+
+impl MonitorItem {
+    fn same(&self, other: &Self) -> bool {
+        let place = |m: &Self| (m.number, m.x, m.y, m.w, m.h, m.primary, m.marked, m.has_thumb);
+        let words = |m: &Self| (m.label.clone(), m.wallpaper_id.clone(), m.wallpaper_title.clone());
+        place(self) == place(other) && words(self) == words(other) && pictures::same_image(&self.thumb, &other.thumb)
+    }
+}
+
+impl SkinChoice {
+    fn same(&self, other: &Self) -> bool {
+        let words = |c: &Self| [c.name.clone(), c.label.clone(), c.help.clone(), c.value.clone()];
+        (self.kind, self.picked, words(self)) == (other.kind, other.picked, words(other)) && self.labels.iter().eq(other.labels.iter())
+    }
+}
+
+impl PackSkin {
+    fn same(&self, other: &Self) -> bool {
+        (&self.name, &self.warning, self.has_preview, self.picked) == (&other.name, &other.warning, other.has_preview, other.picked)
+            && pictures::same_image(&self.preview, &other.preview)
+    }
+}
+
+impl BackdropItem {
+    fn same(&self, other: &Self) -> bool {
+        (&self.title, &self.subtitle, self.has_thumb, self.removable) == (&other.title, &other.subtitle, other.has_thumb, other.removable)
+            && pictures::same_image(&self.thumb, &other.thumb)
+    }
+}
+
+/// O tema e o fundo da janela (diálogo Tema).
+fn refresh_theme(ui: &App, s: &State) {
+    let cfg = &s.config;
+    use_theme(ui, theme::is_dark(cfg.general.theme));
+    ui.set_theme_choice(theme_index(cfg.general.theme));
     let (backdrop, has_backdrop) = image_or_empty(backdrop_source(s).map(|p| blurred_path(&p)));
-    ui.set_backdrop_image(backdrop);
+    show_image(ui.get_backdrop_image(), backdrop, |image| ui.set_backdrop_image(image));
     ui.set_has_backdrop(has_backdrop);
     let dynamic = used_ids(s).first().and_then(|id| cfg.wallpaper(id)).map(thumbnail).unwrap_or_default();
     let mut backdrops = vec![
@@ -806,28 +992,38 @@ fn refresh(ui: &App, s: &State) {
             removable: true,
         });
     }
-    ui.set_backdrops(ModelRc::new(VecModel::from(backdrops)));
+    show_list_by(ui.get_backdrops(), backdrops, BackdropItem::same, |list| ui.set_backdrops(list));
     ui.set_backdrop_choice(match &cfg.general.backdrop {
         Backdrop::Default => 0,
         Backdrop::Dynamic => 1,
         Backdrop::Image(p) => cfg.general.backdrops.iter().position(|b| b == p).map_or(0, |i| i as i32 + 2),
     });
+}
 
-    // Biblioteca
-    let used = used_ids(s);
+/// Os wallpapers que passam pelo filtro e pela busca, em todas as páginas.
+fn found_wallpapers(s: &State) -> Vec<&Wallpaper> {
     let search = search::Query::new(&s.search);
-    let items = cfg
-        .library
-        .iter()
-        .filter(|w| kind_matches(s.filter, w.kind) && search.matches(&w.title))
-        .map(|w| WallpaperItem {
+    s.config.library.iter().filter(|w| kind_matches(s.filter, w.kind) && search.matches(&w.title)).collect()
+}
+
+/// A biblioteca: a página aberta, a barra das páginas e o menu à esquerda.
+fn refresh_library(ui: &App, s: &State) {
+    let cfg = &s.config;
+    let used = used_ids(s);
+    let found = found_wallpapers(s);
+    let page = Page::new(s.page, found.len());
+    let items = page.slice(&found).iter().map(|w| {
+        let item = WallpaperItem {
             id: w.id.clone().into(),
             title: w.title.clone().into(),
             kind: kind_label(w.kind).into(),
             in_use: used.contains(&w.id),
             ..Default::default()
-        });
-    ui.set_wallpapers(Gallery::model(Frame::Wallpaper, items.map(|item| (thumbnail_file(&item.id), item))));
+        };
+        (thumbnail_file(&w.id), item)
+    });
+    pictures::show(&ui.get_wallpapers(), Frame::Wallpaper, items, |list| ui.set_wallpapers(list));
+    show_pages(ui.get_library_pages(), page.info(t("1 wallpaper"), "{} a {} de {} wallpapers"), |pages| ui.set_library_pages(pages));
     let count = |f: i32| cfg.library.iter().filter(|w| kind_matches(f, w.kind)).count() as i32;
     ui.set_filter(s.filter);
     ui.set_count_all(count(0));
@@ -836,8 +1032,11 @@ fn refresh(ui: &App, s: &State) {
     ui.set_count_gif(count(3));
     ui.set_target_label(target_label(s).into());
     ui.set_ask_monitor(cfg.general.ask_monitor);
+}
 
-    // Monitores (no diálogo das skins, marca onde a skin aberta está ligada)
+/// Os monitores (no diálogo das skins, marca onde a skin aberta está ligada).
+fn refresh_monitors(ui: &App, s: &State) {
+    let cfg = &s.config;
     let marked: Vec<String> = s
         .skin_open
         .as_deref()
@@ -876,9 +1075,9 @@ fn refresh(ui: &App, s: &State) {
             }
         })
         .collect();
-    ui.set_monitors(ModelRc::new(VecModel::from(monitor_items)));
+    show_list_by(ui.get_monitors(), monitor_items, MonitorItem::same, |list| ui.set_monitors(list));
     let labels: Vec<SharedString> = s.monitors.iter().map(|m| tf("Monitor {}", &[&m.number]).into()).collect();
-    ui.set_monitor_labels(ModelRc::new(VecModel::from(labels)));
+    show_list(ui.get_monitor_labels(), labels, |list| ui.set_monitor_labels(list));
     if !s.monitors.is_empty() {
         ui.set_map_x(left as f32);
         ui.set_map_y(top as f32);
@@ -896,24 +1095,29 @@ fn refresh(ui: &App, s: &State) {
         Fit::Fit => 1,
         Fit::Stretch => 2,
     });
+}
 
-    // Carrossel
-    let c = &cfg.carousel;
+/// O carrossel. Os cards dele são a biblioteca inteira: só com o diálogo aberto.
+fn refresh_carousel(ui: &App, s: &State) {
+    let (cfg, c) = (&s.config, &s.config.carousel);
     ui.set_carousel_on(c.enabled);
     ui.set_carousel_note(carousel::note(c).into());
     ui.set_carousel_time(carousel::time_index(c.every_secs) as i32);
     ui.set_carousel_order(c.shuffle as i32);
     ui.set_carousel_which(c.only_chosen as i32);
     ui.set_carousel_picked(cfg.library.iter().filter(|w| c.chosen.contains(&w.id)).count() as i32);
-    let list = cfg.library.iter().map(|w| {
-        let item = CarouselItem { title: w.title.clone().into(), picked: c.chosen.contains(&w.id), ..Default::default() };
-        (thumbnail_file(&w.id), item)
-    });
-    ui.set_carousel_items(Gallery::model(Frame::Pick, list));
-    refresh_adding(ui, s);
+    if ui.get_dialog() == CAROUSEL_DIALOG {
+        let list = cfg.library.iter().map(|w| {
+            let item = CarouselItem { title: w.title.clone().into(), picked: c.chosen.contains(&w.id), ..Default::default() };
+            (thumbnail_file(&w.id), item)
+        });
+        pictures::show(&ui.get_carousel_items(), Frame::Pick, list, |list| ui.set_carousel_items(list));
+    }
+}
 
-    // Desempenho
-    let p = &cfg.performance;
+/// As regras de desempenho.
+fn refresh_performance(ui: &App, s: &State) {
+    let p = &s.config.performance;
     ui.set_fullscreen_rule(rule_index(p.fullscreen));
     ui.set_focus_rule(rule_index(p.focus));
     ui.set_battery_rule(rule_index(p.battery));
@@ -933,18 +1137,15 @@ fn refresh(ui: &App, s: &State) {
             },
         })
         .collect();
-    ui.set_app_rules(ModelRc::new(VecModel::from(rules)));
-
-    refresh_skins(ui, s);
-
-    // Geral e sistema
-    ui.set_start_with_windows(startup::is_enabled());
-    ui.set_check_updates(cfg.general.check_updates);
-    ui.set_tray_icon(cfg.general.tray_icon);
-    ui.set_window_opening(cfg.general.center_window as i32);
-    ui.set_data_path(kage_core::data_dir().display().to_string().into());
+    show_list(ui.get_app_rules(), rules, |list| ui.set_app_rules(list));
 }
 
+/// As skins que passam pelo filtro e pela busca, em todas as páginas.
+fn found_skins(s: &State) -> Vec<&SkinGroup> {
+    s.groups.iter().filter(|g| group_matches(s, g)).collect()
+}
+
+/// A aba Skins: a página aberta, a barra das páginas e o menu à esquerda.
 fn refresh_skins(ui: &App, s: &State) {
     let cfg = &s.config;
     ui.set_skins_enabled(cfg.skins.enabled);
@@ -956,10 +1157,12 @@ fn refresh_skins(ui: &App, s: &State) {
     let count = |f: &Filter| s.groups.iter().filter(|g| !cfg.is_hidden(&g.key) && f.matches(g, cfg)).count() as i32;
     ui.set_hidden_skins(s.groups.iter().filter(|g| cfg.is_hidden(&g.key)).count() as i32);
     let rows: Vec<NavCount> = filters.iter().map(|f| NavCount { label: f.label().into(), count: count(f), icon: f.icon() }).collect();
-    ui.set_skin_filters(ModelRc::new(VecModel::from(rows)));
+    show_list(ui.get_skin_filters(), rows, |list| ui.set_skin_filters(list));
     ui.set_skin_filter(filters.iter().position(|f| *f == s.skin_filter).unwrap_or(0) as i32);
 
-    let cards = s.groups.iter().filter(|g| group_matches(s, g)).map(|g| {
+    let found = found_skins(s);
+    let page = Page::new(s.skin_page, found.len());
+    let cards = page.slice(&found).iter().map(|g| {
         let screens = screens_label(s, &g.key);
         let card = SkinCard {
             key: g.key.clone().into(),
@@ -972,21 +1175,25 @@ fn refresh_skins(ui: &App, s: &State) {
         };
         (skin_preview_path(&g.key), card)
     });
-    ui.set_skin_cards(Gallery::model(Frame::Skin, cards));
+    pictures::show(&ui.get_skin_cards(), Frame::Skin, cards, |list| ui.set_skin_cards(list));
+    show_pages(ui.get_skin_pages(), page.info(t("1 skin"), "{} a {} de {} skins"), |pages| ui.set_skin_pages(pages));
+}
 
-    // Skin aberta: diálogo das telas e configurações por tela
+/// A skin aberta: o diálogo das telas e as configurações por tela.
+fn refresh_open_skin(ui: &App, s: &State) {
+    let cfg = &s.config;
     let Some(group) = s.skin_open.as_deref().and_then(|k| s.groups.iter().find(|g| g.key == k)) else { return };
     ui.set_skin_name(group.name().into());
     ui.set_skin_suite(group.suite.clone().into());
     let (preview, has_preview) = image_or_empty(Some(skin_preview_path(&group.key)));
-    ui.set_skin_preview(preview);
+    show_image(ui.get_skin_preview(), preview, |image| ui.set_skin_preview(image));
     ui.set_skin_has_preview(has_preview);
     let list = instances(s, &group.key);
     let labels: Vec<SharedString> = list
         .iter()
         .map(|&i| skin_monitor(s, &cfg.skins.items[i]).map_or(t("Tela").to_string(), |m| tf("Tela {}", &[&m.number])).into())
         .collect();
-    ui.set_skin_instances(ModelRc::new(VecModel::from(labels)));
+    show_list(ui.get_skin_instances(), labels, |list| ui.set_skin_instances(list));
     let current = s.skin_instance.min(list.len().saturating_sub(1));
     ui.set_skin_instance(current as i32);
     let Some(entry) = list.get(current).map(|&i| &cfg.skins.items[i]) else { return };
@@ -997,10 +1204,10 @@ fn refresh_skins(ui: &App, s: &State) {
     let variants = kage_skins::rainmeter::variants(&entry.ini);
     let names: Vec<SharedString> =
         variants.iter().map(|v| v.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().into()).collect();
-    ui.set_s_variants(ModelRc::new(VecModel::from(names)));
+    show_list(ui.get_s_variants(), names, |list| ui.set_s_variants(list));
     ui.set_s_variant(variants.iter().position(|v| *v == entry.ini).unwrap_or(0) as i32);
     ui.set_s_scale(entry.scale_factor() * 100.0);
-    ui.set_s_options(ModelRc::new(VecModel::from(skin_options(s, entry))));
+    show_list_by(ui.get_s_options(), skin_options(s, entry), SkinChoice::same, |list| ui.set_s_options(list));
     ui.set_s_alpha(item_for_alpha(entry.alpha));
     ui.set_s_layer(LAYERS.iter().position(|l| *l == entry.layer).unwrap_or(4) as i32);
     ui.set_s_hover(HOVERS.iter().position(|h| *h == entry.on_hover).unwrap_or(0) as i32);
@@ -1039,16 +1246,116 @@ fn skin_options(s: &State, entry: &SkinEntry) -> Vec<SkinChoice> {
     options.collect()
 }
 
+/// A situação aberta na aba Barra de tarefas.
+fn bar_scene(s: &State) -> Option<BarScene> {
+    let scene = BarScene::from_index(s.bar_place.max(0) as usize)?;
+    if scene == BarScene::BatterySaver && !kage_core::window::has_battery() { Some(BarScene::Desktop) } else { Some(scene) }
+}
+
+/// O monitor cuja aparência a aba mostra: o escolhido nela, se ainda está ligado, ou o principal.
+fn bar_monitor(s: &State) -> Option<&monitors::Monitor> {
+    let chosen = s.bar_monitor.as_deref().and_then(|id| s.monitors.iter().find(|m| m.device.eq_ignore_ascii_case(id)));
+    chosen.or_else(|| s.monitors.iter().find(|m| m.primary)).or(s.monitors.first())
+}
+
+fn bar_monitor_id(s: &State) -> String {
+    bar_monitor(s).map(|m| m.device.clone()).unwrap_or_default()
+}
+
+/// As situações que a aba muda: as de todos, ou as do monitor escolhido.
+fn bar_scenes_mut(s: &mut State) -> &mut BarScenes {
+    let id = bar_monitor_id(s);
+    s.config.taskbar.on_mut(&id)
+}
+
+/// O wallpaper por trás da prévia: o do monitor que a aba mostra ou, com todas iguais, o primeiro à vista.
+fn bar_wallpaper(s: &State) -> Option<String> {
+    let own = bar_monitor(s).filter(|_| !s.config.taskbar.sync && s.config.arrangement == Arrangement::PerScreen);
+    let own = own.and_then(|m| s.config.screen_wallpaper(&m.device)).map(str::to_string);
+    own.or_else(|| used_ids(s).into_iter().next())
+}
+
+fn refresh_bar(ui: &App, s: &State) {
+    let taskbar = &s.config.taskbar;
+    let bar = taskbar.on(&bar_monitor_id(s));
+    let rows = bar::rows(taskbar, bar, kage_core::window::has_battery(), s.monitors.len());
+    // A bateria pode ter sido tirada com a página dela aberta: a tela e o que ela muda não podem divergir.
+    let row = rows.iter().position(|r| r.scene == s.bar_place);
+    let place = row.map_or(0, |_| s.bar_place);
+    let row = row.unwrap_or(0);
+    show_list(ui.get_bar_nav(), rows, |list| ui.set_bar_nav(list));
+    ui.set_bar_row(row as i32);
+    ui.set_bar_on(taskbar.enabled);
+    ui.set_bar_sync(taskbar.sync);
+    // Com muitos monitores, o nome inteiro não cabe na linha.
+    let short = s.monitors.len() > 4;
+    let name = |m: &monitors::Monitor| if short { m.number.to_string() } else { tf("Monitor {}", &[&m.number]) };
+    let names: Vec<SharedString> = s.monitors.iter().map(|m| name(m).into()).collect();
+    show_list(ui.get_bar_monitors(), names, |list| ui.set_bar_monitors(list));
+    let at = bar_monitor(s).and_then(|now| s.monitors.iter().position(|m| m.device == now.device));
+    ui.set_bar_monitor(at.unwrap_or(0) as i32);
+    let scene = BarScene::from_index(place as usize).unwrap_or(BarScene::Desktop);
+    let look = bar.look(scene);
+    ui.set_bar_scene_on(bar.is_on(scene));
+    ui.set_bar_look(bar::look_item(&look));
+    ui.set_bar_style(look.style.index() as i32);
+    ui.set_bar_peek(look.peek_button);
+    ui.set_bar_line(look.line);
+    let rules: Vec<BarWindowItem> =
+        bar.mode(scene).map(|m| m.rules.iter().map(|r| bar::window_item(&r.window, &r.look, r.unfocused.as_ref())).collect()).unwrap_or_default();
+    show_list(ui.get_bar_rules(), rules, |list| ui.set_bar_rules(list));
+    let ignored: Vec<BarWindowItem> = taskbar.ignored.iter().map(|w| bar::window_item(w, &BarLook::default(), None)).collect();
+    show_list(ui.get_bar_ignored(), ignored, |list| ui.set_bar_ignored(list));
+    // Por trás da prévia, o wallpaper da tela. Até o quadro grande ficar pronto, a miniatura.
+    let id = bar_wallpaper(s);
+    let (picture, has_picture) = image_or_empty(id.as_deref().map(bar::picture_path));
+    let (picture, has_picture) = match id.as_deref().filter(|_| !has_picture) {
+        Some(id) => image_or_empty(thumbnail_path(id)),
+        None => (picture, has_picture),
+    };
+    let (blurred, has_blurred) = image_or_empty(id.as_deref().map(bar::blur_path));
+    show_image(ui.get_bar_blurred(), if has_blurred { blurred } else { picture.clone() }, |image| ui.set_bar_blurred(image));
+    show_image(ui.get_bar_wallpaper(), picture, |image| ui.set_bar_wallpaper(image));
+    ui.set_bar_has_wallpaper(has_picture);
+}
+
+/// O que muda sem ninguém mexer na aba: o subaplicativo e os outros programas da barra.
+fn update_bar_status(ui: &App) {
+    if ui.get_tab() != 2 || ui.get_settings_open() {
+        return;
+    }
+    ui.set_bar_running(bar::is_running());
+    ui.set_bar_resting(bar::is_resting());
+    ui.set_bar_stuck(bar::is_stuck());
+    ui.set_bar_usage(bar::usage().map(|u| usage_label(&u)).unwrap_or_default().into());
+    ui.set_bar_no_effects(!bar::windows_effects());
+    ui.set_bar_windows_11(kage_core::window::windows_build().0 >= kage_core::window::WINDOWS_11);
+    ui.set_bar_rival(if ui.get_bar_on() { bar::rival().unwrap_or_default() } else { "" }.into());
+}
+
 fn update_engine_status(ui: &App) {
+    update_bar_status(ui);
+    // A pessoa pode ter mudado na lista do Windows.
+    if ui.get_settings_open() || ui.get_tab() == 2 {
+        ui.set_start_with_windows(startup::is_enabled(&engine::exe_path()));
+    }
     let running = engine::is_running();
     ui.set_engine_running(running);
     let usage = engine::usage().filter(|_| running);
     let memory = usage.map(|u| format!("{} MB", u.memory_mb)).unwrap_or_default();
     let cpu = usage.and_then(|u| u.cpu).map(percent).unwrap_or_default();
-    let detail = [("RAM", &memory), ("CPU", &cpu)].iter().filter(|(_, v)| !v.is_empty()).map(|(name, v)| format!("{name} {v}")).collect::<Vec<_>>();
-    ui.set_engine_detail(detail.join("  ·  ").into());
+    ui.set_engine_detail(usage.map(|u| usage_label(&u)).unwrap_or_default().into());
     ui.set_engine_memory(memory.into());
     ui.set_engine_cpu(cpu.into());
+}
+
+/// "RAM 200 MB  ·  CPU 0,3%".
+fn usage_label(usage: &engine::Usage) -> String {
+    let memory = format!("RAM {} MB", usage.memory_mb);
+    match usage.cpu {
+        Some(cpu) => format!("{memory}  ·  CPU {}", percent(cpu)),
+        None => memory,
+    }
 }
 
 /// "0,3%". Abaixo de 10% vai com uma casa: tocando vídeo, o motor quase não passa de 1%.
@@ -1088,6 +1395,10 @@ fn keep_what_the_engine_put(mine: &mut Config, known: &Config, disk: &Config) {
     }
     if mine.carousel.seen == known.carousel.seen {
         mine.carousel.seen = disk.carousel.seen.clone();
+    }
+    // O submenu da bandeja também liga a barra e troca o estilo dela.
+    if mine.taskbar == known.taskbar {
+        mine.taskbar = disk.taskbar.clone();
     }
 }
 
@@ -1270,6 +1581,22 @@ fn refresh_soon(ui: &App) {
     });
 }
 
+/// As fotos da página seguinte, quando a tela sossegar: abrindo ou rolando, elas disputariam com as que
+/// a pessoa está vendo.
+fn plan_next_page(ui: &App) {
+    thread_local! {
+        static CALM: Timer = Timer::default();
+    }
+    let weak = ui.as_weak();
+    CALM.with(|calm| {
+        calm.start(TimerMode::SingleShot, CALM_AFTER, move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_prepare_next_page();
+            }
+        });
+    });
+}
+
 /// A miniatura de um wallpaper, se faltar.
 fn thumbnail_draft(w: &Wallpaper) -> Draft {
     let input = w.path.clone();
@@ -1301,6 +1628,15 @@ fn spawn_backdrop(ui: &App, s: &State) {
     spawn_drafts(ui, blurred.into_iter().chain(small).collect());
 }
 
+/// O wallpaper por trás da prévia da barra: um quadro grande e o desfocado.
+fn spawn_bar_pictures(ui: &App, s: &State) {
+    let Some(w) = bar_wallpaper(s).and_then(|id| s.config.wallpaper(&id)) else { return };
+    let (wallpaper, picture) = (w.path.clone(), bar::picture_path(&w.id));
+    // A desfocada sai por último: existindo ela, a outra também existe.
+    let draft = Draft::new(bar::blur_path(&w.id), move |blurred| bar::make_pictures(&wallpaper, &picture, blurred));
+    spawn_drafts(ui, vec![draft]);
+}
+
 /// Avisa a janela, de outra thread, que há resultado no canal dos arquivos.
 fn files_notifier(ui: &App) -> impl Fn() + Send + 'static {
     let weak = ui.as_weak();
@@ -1329,7 +1665,7 @@ fn file_over(ui: &App, state: &Shared, path: &Path) {
         _ if skinpack::is_pack(path) => 1,
         _ if is_media => 0,
         // Uma pasta pode ser as duas coisas: vale a aba em que a pessoa está.
-        _ if path.is_dir() => if ui.get_dialog() == 1 { ui.get_add_kind() } else { ui.get_tab() },
+        _ if path.is_dir() => if ui.get_dialog() == 1 { ui.get_add_kind() } else { (ui.get_tab() == 1) as i32 },
         _ => return,
     };
     let Ok(mut s) = state.try_borrow_mut() else { return };
@@ -1447,7 +1783,7 @@ fn refresh_adding(ui: &App, s: &State) {
             .collect(),
     };
     ui.set_pack_picked(skins.iter().filter(|k| k.picked).count() as i32);
-    ui.set_pack_skins(ModelRc::new(VecModel::from(skins)));
+    show_list_by(ui.get_pack_skins(), skins, PackSkin::same, |list| ui.set_pack_skins(list));
 }
 
 /// Leva os arquivos escolhidos para a pasta do Kage; cada um aparece na biblioteca ao chegar.
@@ -1547,6 +1883,10 @@ fn files_done(ui: &App, state: &Shared, timer: &Timer) {
                         }
                         s.adding.rows.set_row_data(row, item);
                         s.adding.ids[row] = Some(w.id.clone());
+                        // Entra no fim da biblioteca: a página aberta passa a ser a dele.
+                        if let Some(place) = found_wallpapers(&s).iter().position(|f| f.id == w.id) {
+                            s.page = place / pages::PER_PAGE;
+                        }
                         spawn_drafts(ui, vec![thumbnail_draft(&w)]);
                     }
                 }
@@ -1692,9 +2032,23 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
     });
     handler!(on_library_at, |ui, state, timer, first: i32, count: i32| {
         pictures::prepare(&ui.get_wallpapers(), first, count);
+        plan_next_page(&ui);
     });
     handler!(on_skins_at, |ui, state, timer, first: i32, count: i32| {
         pictures::prepare(&ui.get_skin_cards(), first, count);
+        plan_next_page(&ui);
+    });
+    handler!(on_prepare_next_page, |ui, state, timer| {
+        let s = state.borrow();
+        if ui.get_tab() == 1 {
+            let found = found_skins(&s);
+            let next = Page::new(s.skin_page, found.len()).next(&found);
+            pictures::ahead(Frame::Skin, next.iter().map(|g| skin_preview_path(&g.key)));
+        } else {
+            let found = found_wallpapers(&s);
+            let next = Page::new(s.page, found.len()).next(&found);
+            pictures::ahead(Frame::Wallpaper, next.iter().map(|w| thumbnail_file(&w.id)));
+        }
     });
 
     // ---------- moldura própria ----------
@@ -1713,6 +2067,8 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
 
     handler!(on_close_window, |ui, state, timer| {
         remember_place(&ui, &state);
+        // Com o seletor de cor aberto, a barra não pode ficar com a cor que não foi aplicada.
+        ui.invoke_forget_bar_color();
         let _ = slint::quit_event_loop();
     });
 
@@ -2117,18 +2473,31 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
     });
 
     handler!(on_set_filter, |ui, state, timer, filter: i32| {
-        state.borrow_mut().filter = filter;
-        refresh(&ui, &state.borrow());
+        turn_library(&ui, &state, |s| (s.filter, s.page) = (filter, 0));
     });
 
     handler!(on_search_changed, |ui, state, timer, text: SharedString| {
-        state.borrow_mut().search = text.to_string();
-        refresh(&ui, &state.borrow());
+        turn_library(&ui, &state, |s| (s.search, s.page) = (text.to_string(), 0));
+    });
+
+    handler!(on_go_library_page, |ui, state, timer, page: i32| {
+        turn_library(&ui, &state, |s| s.page = page.max(1) as usize - 1);
     });
 
     handler!(on_skin_search_changed, |ui, state, timer, text: SharedString| {
-        state.borrow_mut().skin_search = text.to_string();
-        refresh(&ui, &state.borrow());
+        turn_skins(&ui, &state, |s| (s.skin_search, s.skin_page) = (text.to_string(), 0));
+    });
+
+    handler!(on_go_skin_page, |ui, state, timer, page: i32| {
+        turn_skins(&ui, &state, |s| s.skin_page = page.max(1) as usize - 1);
+    });
+
+    handler!(on_brand_shown, |ui, state, timer| {
+        draw_brand(&ui, None);
+    });
+
+    handler!(on_carousel_shown, |ui, state, timer| {
+        refresh_carousel(&ui, &state.borrow());
     });
 
     ui.global::<Search>().on_matches(|text, typed| search::Query::new(&typed).matches(&text));
@@ -2249,12 +2618,11 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
     });
 
     handler!(on_set_skin_filter, |ui, state, timer, filter: i32| {
-        {
-            let mut s = state.borrow_mut();
+        turn_skins(&ui, &state, |s| {
             let rows = skinlist::filters(&s.groups, &s.config);
             s.skin_filter = rows.get(filter.max(0) as usize).cloned().unwrap_or(Filter::All);
-        }
-        refresh(&ui, &state.borrow());
+            s.skin_page = 0;
+        });
     });
 
     handler!(on_open_skin, |ui, state, timer, key: SharedString| {
@@ -2263,7 +2631,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             s.skin_open = Some(key.to_string());
             s.skin_instance = 0;
         }
-        refresh(&ui, &state.borrow());
+        show_open_skin(&ui, &state);
         ui.set_dialog(8);
     });
 
@@ -2310,7 +2678,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             s.skin_open = Some(key.to_string());
             s.skin_instance = 0;
         }
-        refresh(&ui, &state.borrow());
+        show_open_skin(&ui, &state);
         ui.set_skin_detail_open(true);
     });
 
@@ -2360,7 +2728,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
 
     handler!(on_select_skin_instance, |ui, state, timer, index: i32| {
         state.borrow_mut().skin_instance = index.max(0) as usize;
-        refresh(&ui, &state.borrow());
+        show_open_skin(&ui, &state);
     });
 
     handler!(on_set_skin_option, |ui, state, timer, name: SharedString, value: i32| {
@@ -2634,13 +3002,19 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
 
     handler!(on_set_start_with_windows, |ui, state, timer, enabled: bool| {
         match startup::set(enabled, &engine::exe_path()) {
+            // Desligado no Gerenciador de Tarefas: só lá, ou nas Configurações do Windows, se libera. A
+            // entrada já foi gravada: sem ela, o Kage nem apareceria na lista.
+            Ok(()) if enabled && startup::is_blocked() => {
+                let _ = std::process::Command::new("explorer").arg("ms-settings:startupapps").spawn();
+                show_toast(&ui, &timer, t("O Windows está segurando o Kage: ligue ele nesta lista"));
+            }
             Ok(()) => {
                 state.borrow_mut().config.general.start_with_windows = enabled;
                 save_only(&ui, &state, &timer, if enabled { t("O Kage vai abrir com o Windows") } else { t("O Kage não abre mais com o Windows") });
             }
             Err(e) => show_toast(&ui, &timer, &e),
         }
-        ui.set_start_with_windows(startup::is_enabled());
+        ui.set_start_with_windows(startup::is_enabled(&engine::exe_path()));
     });
 
     handler!(on_start_engine, |ui, state, timer| {
@@ -2668,6 +3042,319 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         } else {
             show_toast(&ui, &timer, t("O motor ainda não registrou nada"));
         }
+    });
+}
+
+// ---------- barra de tarefas ----------
+
+/// A aparência fora de foco da regra `i` é a de número `AWAY + i`.
+const AWAY: i32 = 1000;
+
+/// A aparência da situação aberta (-1), de uma regra dela ou da regra fora de foco.
+fn bar_look(s: &State, target: i32) -> Option<BarLook> {
+    // Só olhar não pode dar ao monitor uma aparência própria: ela deixaria de acompanhar a de todos.
+    let scene = bar_scene(s)?;
+    let bar = s.config.taskbar.on(&bar_monitor_id(s));
+    if target < 0 {
+        return Some(bar.look(scene));
+    }
+    let rule = bar.mode(scene)?.rules.get((target % AWAY) as usize)?;
+    if target >= AWAY { rule.unfocused } else { Some(rule.look) }
+}
+
+/// O mesmo, para mudar.
+fn bar_look_mut(s: &mut State, target: i32) -> Option<&mut BarLook> {
+    let scene = bar_scene(s)?;
+    let bar = bar_scenes_mut(s);
+    if target < 0 {
+        return Some(bar.look_mut(scene));
+    }
+    let rule = bar.mode_mut(scene)?.rules.get_mut((target % AWAY) as usize)?;
+    if target >= AWAY { rule.unfocused.as_mut() } else { Some(&mut rule.look) }
+}
+
+fn edit_bar_look(s: &mut State, target: i32, change: impl FnOnce(&mut BarLook)) {
+    if let Some(look) = bar_look_mut(s, target) {
+        change(look);
+    }
+}
+
+/// O monitor em que uma aparência é experimentada, ou nenhum se as barras andam juntas.
+fn tried_monitor(s: &State) -> Option<String> {
+    (!s.config.taskbar.sync).then(|| bar_monitor_id(s))
+}
+
+/// Um monitor ligado ou desligado com a janela aberta.
+fn update_monitors(ui: &App, state: &Shared) {
+    let now = monitors::enumerate();
+    let mut s = state.borrow_mut();
+    let places = |list: &[monitors::Monitor]| list.iter().map(|m| (m.device.clone(), m.name.clone(), m.rect)).collect::<Vec<_>>();
+    if now.is_empty() || places(&now) == places(&s.monitors) {
+        return;
+    }
+    let selected = s.monitors.get(s.selected).map(|m| m.device.clone());
+    s.selected = now.iter().position(|m| Some(&m.device) == selected.as_ref()).or(now.iter().position(|m| m.primary)).unwrap_or(0);
+    s.monitors = now;
+    drop(s);
+    refresh(ui, &state.borrow());
+}
+
+fn wire_bar(ui: &App, state: &Shared, timer: &Rc<Timer>) {
+    macro_rules! handler {
+        ($on:ident, |$ui:ident, $state:ident, $timer:ident $(, $arg:ident : $ty:ty)*| $body:block) => {{
+            let weak = ui.as_weak();
+            let $state = state.clone();
+            let $timer = timer.clone();
+            ui.$on(move |$($arg: $ty),*| {
+                let Some($ui) = weak.upgrade() else { return };
+                let _ = (&$ui, &$state, &$timer);
+                $body
+            });
+        }};
+    }
+
+    ui.on_read_color(|text, now| bar::read_color(&text, now));
+    ui.on_read_opacity(|text, now| bar::read_opacity(&text, now));
+    ui.on_write_color(|color| bar::write_color(color).into());
+
+    let list_programs = |ui: &App| {
+        let programs: Vec<SharedString> = bar::open_programs().into_iter().map(Into::into).collect();
+        ui.set_bar_open_programs(ModelRc::new(VecModel::from(programs)));
+    };
+    handler!(on_bar_shown, |ui, state, timer| {
+        update_monitors(&ui, &state);
+        list_programs(&ui);
+        ui.set_windows_color(bar::windows_color());
+        update_bar_status(&ui);
+        spawn_bar_pictures(&ui, &state.borrow());
+    });
+    handler!(on_select_bar_row, |ui, state, timer, row: i32| {
+        if let Some(place) = ui.get_bar_nav().row_data(row.max(0) as usize) {
+            state.borrow_mut().bar_place = place.scene;
+            list_programs(&ui);
+            refresh_bar(&ui, &state.borrow());
+        }
+    });
+    handler!(on_set_bar_on, |ui, state, timer, on: bool| {
+        state.borrow_mut().config.taskbar.enabled = on;
+        commit(&ui, &state, &timer, if on { t("Barra de tarefas com a cara do Kage") } else { t("Barra de tarefas como o Windows desenha") });
+        update_bar_status(&ui);
+    });
+    handler!(on_set_bar_sync, |ui, state, timer, on: bool| {
+        {
+            let mut s = state.borrow_mut();
+            let shown = bar_monitor_id(&s);
+            // Ligando, vale a aparência que está na tela.
+            if on { s.config.taskbar.sync_from(&shown) } else { s.config.taskbar.sync = false }
+        }
+        commit(&ui, &state, &timer, if on { t("Monitores sincronizados") } else { t("Cada monitor por si") });
+    });
+    handler!(on_select_bar_monitor, |ui, state, timer, index: i32| {
+        let mut s = state.borrow_mut();
+        s.bar_monitor = s.monitors.get(index.max(0) as usize).map(|m| m.device.clone());
+        drop(s);
+        refresh_bar(&ui, &state.borrow());
+        spawn_bar_pictures(&ui, &state.borrow());
+    });
+    handler!(on_copy_bar_to_all, |ui, state, timer| {
+        let number = {
+            let mut s = state.borrow_mut();
+            let id = bar_monitor_id(&s);
+            s.config.taskbar.use_everywhere(&id);
+            bar_monitor(&s).map_or(1, |m| m.number)
+        };
+        commit(&ui, &state, &timer, &tf("Aparência do monitor {} em todos", &[&number]));
+    });
+    handler!(on_set_bar_scene_on, |ui, state, timer, on: bool| {
+        {
+            let mut s = state.borrow_mut();
+            let scene = bar_scene(&s);
+            if let Some(mode) = scene.and_then(|scene| bar_scenes_mut(&mut s).mode_mut(scene)) {
+                mode.enabled = on;
+            }
+        }
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_set_bar_style, |ui, state, timer, style: i32| {
+        edit_bar_look(&mut state.borrow_mut(), -1, |l| l.style = BarStyle::from_index(style.max(0) as usize));
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_set_bar_opacity, |ui, state, timer, opacity: f32| {
+        edit_bar_look(&mut state.borrow_mut(), -1, |l| l.color = l.color.with_opacity(opacity.round()));
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_set_bar_peek, |ui, state, timer, on: bool| {
+        edit_bar_look(&mut state.borrow_mut(), -1, |l| l.peek_button = on);
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_set_bar_line, |ui, state, timer, on: bool| {
+        edit_bar_look(&mut state.borrow_mut(), -1, |l| l.line = on);
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_set_bar_blur, |ui, state, timer, radius: f32| {
+        edit_bar_look(&mut state.borrow_mut(), -1, |l| l.blur_radius = radius.round() as u16);
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_try_bar_blur, |ui, state, timer, radius: f32| {
+        let s = state.borrow();
+        let enabled = s.config.taskbar.enabled;
+        if let Some(look) = bar_look(&s, -1).filter(|_| enabled) {
+            bar::try_look(&BarLook { blur_radius: radius.round() as u16, ..look }, tried_monitor(&s).as_deref());
+        }
+    });
+    handler!(on_pick_bar_color, |ui, state, timer, target: i32| {
+        let look = bar_look(&state.borrow(), target);
+        if let Some(look) = look {
+            state.borrow_mut().bar_picking = target;
+            ui.set_picking(bar::look_item(&look));
+            ui.set_dialog(14);
+        }
+    });
+    // Fora do seletor, quem está sendo arrastada é a opacidade da situação.
+    handler!(on_try_bar_color, |ui, state, timer, color: slint::Color, opacity: f32| {
+        let s = state.borrow();
+        let target = if ui.get_dialog() == 14 { s.bar_picking } else { -1 };
+        let enabled = s.config.taskbar.enabled;
+        if let Some(look) = bar_look(&s, target).filter(|_| enabled) {
+            bar::try_look(&BarLook { color: bar::color_from(color, opacity), ..look }, tried_monitor(&s).as_deref());
+        }
+    });
+    handler!(on_forget_bar_color, |ui, state, timer| {
+        // Sai de qualquer diálogo; só o seletor de cor mexe na barra.
+        if std::mem::replace(&mut state.borrow_mut().bar_picking, NOT_PICKING) != NOT_PICKING {
+            bar::forget_try();
+        }
+    });
+    // Largar um controle deslizante: se a mudança valeu, o motor já recarregou; se não, a barra volta.
+    handler!(on_forget_bar_slide, |ui, state, timer| {
+        bar::forget_try();
+    });
+    handler!(on_try_bar_again, |ui, state, timer| {
+        bar::forget_try();
+        let weak = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(300), move || {
+            if let Some(ui) = weak.upgrade() {
+                update_bar_status(&ui);
+            }
+        });
+    });
+    handler!(on_set_bar_color, |ui, state, timer, color: slint::Color, opacity: f32| {
+        {
+            let mut s = state.borrow_mut();
+            let target = s.bar_picking;
+            edit_bar_look(&mut s, target, |l| l.color = bar::color_from(color, opacity));
+        }
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_add_bar_rule, |ui, state, timer, by: i32, text: SharedString| {
+        let Some(window) = WindowMatch::typed(WindowBy::from_index(by.max(0) as usize), &text) else {
+            show_toast(&ui, &timer, t("Digite ou escolha uma janela"));
+            return;
+        };
+        let message = tf("Regra para {} salva", &[&window.text]);
+        {
+            let mut s = state.borrow_mut();
+            let Some(scene) = bar_scene(&s) else { return };
+            let look = bar_scenes_mut(&mut s).look(scene);
+            if let Some(mode) = bar_scenes_mut(&mut s).mode_mut(scene) {
+                mode.rules.retain(|r| r.window != window);
+                mode.rules.push(BarRule { window, look, unfocused: None });
+            }
+        }
+        commit(&ui, &state, &timer, &message);
+    });
+    handler!(on_set_bar_rule_style, |ui, state, timer, index: i32, style: i32| {
+        edit_bar_look(&mut state.borrow_mut(), index, |l| l.style = BarStyle::from_index(style.max(0) as usize));
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_set_bar_rule_peek, |ui, state, timer, index: i32, on: bool| {
+        edit_bar_look(&mut state.borrow_mut(), index, |l| l.peek_button = on);
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_set_bar_rule_line, |ui, state, timer, index: i32, on: bool| {
+        edit_bar_look(&mut state.borrow_mut(), index, |l| l.line = on);
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_set_bar_rule_away, |ui, state, timer, index: i32, on: bool| {
+        {
+            let mut s = state.borrow_mut();
+            let scene = bar_scene(&s);
+            let mode = scene.and_then(|scene| bar_scenes_mut(&mut s).mode_mut(scene));
+            if let Some(rule) = mode.and_then(|m| m.rules.get_mut(index.max(0) as usize)) {
+                rule.unfocused = on.then_some(rule.look);
+            }
+        }
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_remove_bar_rule, |ui, state, timer, index: i32| {
+        {
+            let mut s = state.borrow_mut();
+            let scene = bar_scene(&s);
+            if let Some(mode) = scene.and_then(|scene| bar_scenes_mut(&mut s).mode_mut(scene))
+                && (index as usize) < mode.rules.len()
+            {
+                mode.rules.remove(index as usize);
+            }
+        }
+        commit(&ui, &state, &timer, t("Regra removida"));
+    });
+    handler!(on_add_bar_ignored, |ui, state, timer, by: i32, text: SharedString| {
+        let Some(window) = WindowMatch::typed(WindowBy::from_index(by.max(0) as usize), &text) else {
+            show_toast(&ui, &timer, t("Digite ou escolha uma janela"));
+            return;
+        };
+        {
+            let ignored = &mut state.borrow_mut().config.taskbar.ignored;
+            ignored.retain(|w| *w != window);
+            ignored.push(window);
+        }
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_remove_bar_ignored, |ui, state, timer, index: i32| {
+        {
+            let ignored = &mut state.borrow_mut().config.taskbar.ignored;
+            if (index as usize) < ignored.len() {
+                ignored.remove(index as usize);
+            }
+        }
+        commit(&ui, &state, &timer, "");
+    });
+    handler!(on_close_bar_rival, |ui, state, timer| {
+        show_toast(&ui, &timer, &bar::close_rival());
+    });
+    handler!(on_restart_bar, |ui, state, timer| {
+        bar::quit();
+        let weak = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(600), move || {
+            let _ = engine::reload();
+            // Se alguém o fechou à força, o motor só abre outro a pedido.
+            engine::redo_bar();
+            if let Some(ui) = weak.upgrade() {
+                update_bar_status(&ui);
+            }
+        });
+        show_toast(&ui, &timer, t("Reiniciando"));
+    });
+    handler!(on_open_bar_log, |ui, state, timer| {
+        bar::write_report();
+        let weak = ui.as_weak();
+        let timer = timer.clone();
+        // O bastante para ele escrever.
+        Timer::single_shot(Duration::from_millis(400), move || {
+            let log = kage_core::taskbar_log_path();
+            if log.is_file() {
+                let _ = std::process::Command::new("notepad").arg(log).spawn();
+            } else if let Some(ui) = weak.upgrade() {
+                show_toast(&ui, &timer, t("A barra ainda não registrou nada"));
+            }
+        });
+    });
+    handler!(on_restore_bar, |ui, state, timer| {
+        {
+            let bar = &mut state.borrow_mut().config.taskbar;
+            *bar = Taskbar { enabled: bar.enabled, ..Default::default() };
+        }
+        commit(&ui, &state, &timer, t("Barra de tarefas no padrão do Kage"));
     });
 }
 
@@ -2722,6 +3409,7 @@ fn welcome_new_version(ui: &App, state: &Shared) {
         let note = notes::NOTES.iter().find(|n| n.version == current);
         show_changes(ui, update::highlights(note.into_iter().flat_map(|n| n.items.iter().copied())));
         ui.set_update_card(2);
+        update::refresh_icons();
     }
     let mut s = state.borrow_mut();
     s.config.general.seen_version = current;
@@ -2914,6 +3602,37 @@ fn run_ui_command(ui: &App, state: &Shared, timer: &Rc<Timer>, command: kage_cor
             }
         }
         UiCommand::News => ui.set_dialog(11),
+        UiCommand::Taskbar => {
+            ui.set_dialog(0);
+            ui.set_settings_open(false);
+            ui.set_tab(2);
+        }
+        UiCommand::BarColor(scene, monitor) => {
+            ui.set_settings_open(false);
+            ui.set_tab(2);
+            update_monitors(ui, state);
+            {
+                let mut s = state.borrow_mut();
+                s.bar_place = scene.index() as i32;
+                if let Some(id) = s.monitors.iter().find(|m| m.number == monitor).map(|m| m.device.clone()) {
+                    s.bar_monitor = Some(id);
+                }
+            }
+            // A bandeja pode ter mudado o estilo agora há pouco.
+            if let Ok(config) = Config::load_from(&kage_core::config_path()) {
+                state.borrow_mut().config.taskbar = config.taskbar;
+            }
+            // O seletor pode estar aberto em outra situação: fecha, para nascer de novo com a cor desta.
+            ui.invoke_forget_bar_color();
+            ui.set_dialog(0);
+            refresh(ui, &state.borrow());
+            let weak = ui.as_weak();
+            Timer::single_shot(Duration::from_millis(50), move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.invoke_pick_bar_color(-1);
+                }
+            });
+        }
     }
 }
 

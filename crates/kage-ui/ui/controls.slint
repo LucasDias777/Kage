@@ -1,5 +1,5 @@
 // Controles da janela do Kage, no visual do WinUI. São próprios porque a Palette do Slint é
-// só leitura e não tem o azul do Kage. Ícones: Lucide (ui/icons).
+// só leitura e não tem o destaque do Kage. Ícones: Lucide (ui/icons).
 
 import { Theme, Drawn, Pointer, Search } from "theme.slint";
 
@@ -18,7 +18,7 @@ export component IconButton inherits Rectangle {
     in property <bool> active;
     // Número dentro do ícone (quantos monitores).
     in property <string> badge;
-    // Pontinho azul no canto: há algo novo atrás do botão (versão nova).
+    // Pontinho de destaque no canto: há algo novo atrás do botão (versão nova).
     in property <bool> dot;
     callback clicked;
     accessible-role: button;
@@ -149,7 +149,7 @@ export component TopTab inherits Rectangle {
     }
 }
 
-// Caixa de texto do WinUI: fundo de controle, linha embaixo que fica azul com o foco.
+// Caixa de texto do WinUI: fundo de controle, linha embaixo que fica na cor de destaque com o foco.
 export component TextBox inherits Rectangle {
     in property <string> placeholder;
     in-out property <string> text;
@@ -468,7 +468,7 @@ export component Check inherits Rectangle {
     }
 }
 
-// Slider do WinUI: trilho fino, parte preenchida em azul e o botão redondo com miolo azul.
+// Slider do WinUI: trilho fino, parte preenchida e miolo do botão redondo na cor de destaque.
 // O arrasto não grava em `value`: gravar desfaria a ligação com a propriedade de quem usa, e
 // depois "Restaurar padrão" mudava o número sem mover o controle. Quem usa recebe `released` e
 // devolve o valor novo; durante o arrasto, `shown` traz o valor da posição do mouse.
@@ -478,6 +478,8 @@ export component RangeSlider inherits Rectangle {
     in property <float> value;
     in property <bool> enabled: true;
     out property <float> shown: touch.pressed ? root.dragging : root.value;
+    // O mouse está segurando o botão.
+    out property <bool> held: touch.pressed;
     callback released(float);
     private property <float> dragging;
     width: 240px;
@@ -714,7 +716,7 @@ export component SecondaryButton inherits Rectangle {
 export component TextButton inherits Rectangle {
     in property <image> icon;
     in property <string> text;
-    // Em azul: está valendo (carrossel ligado, lista filtrada).
+    // Na cor de destaque: está valendo (carrossel ligado, lista filtrada).
     in property <bool> lit;
     callback clicked;
     property <color> tint: root.lit ? (touch.has-hover ? Theme.text : Theme.accent-text) : touch.has-hover ? Theme.text : Theme.secondary;
@@ -898,6 +900,8 @@ export component NavItem inherits Rectangle {
     in property <string> label;
     in property <string> count;
     in property <bool> active;
+    // Sinal de certo no lugar do número.
+    in property <bool> marked;
     // 1 com a barra aberta, 0 com ela só nos ícones.
     in property <float> open: 1;
     callback clicked;
@@ -934,6 +938,16 @@ export component NavItem inherits Rectangle {
             text: root.count;
             color: Theme.secondary;
             vertical-alignment: center;
+        }
+        if root.marked: VerticalLayout {
+            alignment: center;
+            opacity: root.open;
+            Icon {
+                width: 14px;
+                height: 14px;
+                source: @image-url("icons/check.svg");
+                colorize: Theme.accent-text;
+            }
         }
     }
     touch := TouchArea {

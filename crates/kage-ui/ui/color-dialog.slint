@@ -1,0 +1,357 @@
+// Seletor de cor: o quadro (saturação e brilho), o tom, a opacidade, a paleta, os tons vizinhos e os
+// números. O que se escolhe aparece na hora em quem pediu a cor; Cancelar volta ao que estava.
+import { Theme } from "theme.slint";
+import { TextBox, Segmented, Dialog } from "controls.slint";
+
+// O xadrez que mostra que uma cor é transparente.
+export component Checkers inherits Rectangle {
+    in property <length> cell: 6px;
+    background: #ffffff;
+    clip: true;
+    for row in Math.ceil(root.height / root.cell): Rectangle {
+        y: row * root.cell;
+        height: root.cell;
+        for column in Math.ceil(root.width / root.cell / 2): Rectangle {
+            x: (column * 2 + Math.mod(row, 2)) * root.cell;
+            width: root.cell;
+            background: #cccccc;
+        }
+    }
+}
+
+// Uma faixa que se arrasta, ou se muda com as setas: o tom ou a opacidade.
+component Strip inherits Rectangle {
+    // De 0 a 1.
+    in property <float> value;
+    in property <string> label;
+    callback moved(float);
+    function send(x: length) { root.moved(Math.clamp(x / root.width, 0, 1)); }
+    function step(by: float) { root.moved(Math.clamp(root.value + by, 0, 1)); }
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: Math.round(root.value * 100);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value-step: 1;
+    accessible-action-increment => { root.step(0.01); }
+    accessible-action-decrement => { root.step(-0.01); }
+    accessible-action-set-value(v) => { root.moved(Math.clamp(v.to-float() / 100, 0, 1)); }
+    height: 20px;
+    Rectangle {
+        border-radius: 4px;
+        clip: true;
+        @children
+    }
+    Rectangle {
+        x: root.value * (root.width - self.width);
+        width: 10px;
+        height: 24px;
+        border-radius: 5px;
+        background: #ffffff;
+        border-width: keys.has-focus ? 2px : 1px;
+        border-color: keys.has-focus ? Theme.accent : #00000080;
+    }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow { root.step(-0.01); return accept; }
+            if event.text == Key.RightArrow { root.step(0.01); return accept; }
+            return reject;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    keys.focus();
+                    root.send(self.mouse-x);
+                }
+            }
+            moved => { if self.pressed { root.send(self.mouse-x); } }
+        }
+    }
+}
+
+// Uma cor pronta.
+component Ready inherits Rectangle {
+    in property <color> value;
+    in property <string> label;
+    callback chosen();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.chosen(); }
+    border-radius: 3px;
+    background: root.value;
+    border-width: touch.has-hover ? 2px : 1px;
+    border-color: touch.has-hover ? Theme.accent-text : Theme.control-stroke;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.chosen(); }
+    }
+}
+
+component Letter inherits Text {
+    accessible-role: none;
+    color: Theme.secondary;
+    font-size: 12px;
+    vertical-alignment: center;
+}
+
+export component ColorDialog inherits Dialog {
+    in property <color> start-color;
+    in property <float> start-opacity;
+    // Sem transparência (o estilo opaco).
+    in property <bool> solid;
+    in property <color> windows-color;
+    callback tried(color, float);
+    callback chosen(color, float);
+    callback canceled();
+    callback left();
+    // (texto, valor de agora) -> o do texto, ou o de agora se ele não disser.
+    pure callback read(string, color) -> color;
+    pure callback read-opacity(string, float) -> float;
+    pure callback write(color) -> string;
+    property <float> tone;
+    property <float> depth;
+    property <float> light;
+    property <float> cover;
+    // A de antes de digitar um código. Escrevendo #FF8800, o #FF88 do caminho já é um código com
+    // opacidade, e ela não pode ficar.
+    property <float> own-cover;
+    // 0 vermelho, verde e azul; 1 tom, saturação e brilho.
+    property <int> model;
+    property <color> current: hsv(root.tone, root.depth, root.light);
+    function take(c: color) {
+        // Preto, branco e cinza não têm tom: o de antes fica, para o quadro não pular para o vermelho.
+        if c.to-hsv().saturation > 0 && c.to-hsv().value > 0 { root.tone = c.to-hsv().hue; }
+        root.depth = c.to-hsv().saturation;
+        root.light = c.to-hsv().value;
+    }
+    // Atualiza os campos, menos o que está sendo digitado: 1 o código, 2 os três números, 3 a opacidade.
+    function fill(typing: int) {
+        if typing != 1 { code.text = root.write(root.current); }
+        if typing != 2 {
+            first.text = root.model == 0 ? root.current.red : Math.round(root.tone);
+            second.text = root.model == 0 ? root.current.green : Math.round(root.depth * 100);
+            third.text = root.model == 0 ? root.current.blue : Math.round(root.light * 100);
+        }
+        if typing != 3 { amount.text = Math.round(root.cover); }
+    }
+    // Uma cor nova. Com a opacidade em zero ela não apareceria, e pareceria que o clique não valeu.
+    function picked(typing: int) {
+        if root.cover == 0 { root.cover = 100; }
+        root.own-cover = root.cover;
+        root.fill(typing);
+        root.tried(root.current, root.cover);
+    }
+    function number(text: string, top: float) -> float {
+        return text.is-float() ? Math.clamp(text.to-float(), 0, top) : 0;
+    }
+    function typed-numbers() {
+        if root.model == 0 {
+            root.take(rgb(root.number(first.text, 255), root.number(second.text, 255), root.number(third.text, 255)));
+        } else {
+            root.tone = Math.min(359.9, root.number(first.text, 360));
+            root.depth = root.number(second.text, 100) / 100;
+            root.light = root.number(third.text, 100) / 100;
+        }
+        root.picked(2);
+    }
+    init => {
+        root.take(root.start-color);
+        root.cover = root.start-opacity;
+        root.own-cover = root.cover;
+        root.fill(0);
+    }
+    title: @tr("Escolher a cor");
+    dialog-width: 640px;
+    secondary-text: @tr("Cancelar");
+    secondary => { root.canceled(); }
+    primary-text: @tr("Aplicar");
+    primary => { root.chosen(root.current, root.cover); }
+    HorizontalLayout {
+        spacing: 20px;
+        VerticalLayout {
+            width: 312px;
+            spacing: 12px;
+            square := Rectangle {
+                height: 188px;
+                border-radius: 4px;
+                clip: true;
+                background: @linear-gradient(90deg, #ffffff, hsv(root.tone, 1, 1));
+                Rectangle { background: @linear-gradient(0deg, #000000, #00000000); }
+                Rectangle {
+                    x: root.depth * parent.width - 8px;
+                    y: (1 - root.light) * parent.height - 8px;
+                    width: 16px;
+                    height: 16px;
+                    border-radius: 8px;
+                    background: root.current;
+                    border-width: keys.has-focus ? 3px : 2px;
+                    border-color: root.light > 0.6 && root.depth < 0.5 ? #000000 : #ffffff;
+                }
+                keys := FocusScope {
+                    function move(right: float, up: float) {
+                        root.depth = Math.clamp(root.depth + right, 0, 1);
+                        root.light = Math.clamp(root.light + up, 0, 1);
+                        root.picked(0);
+                    }
+                    key-pressed(event) => {
+                        if event.text == Key.LeftArrow { self.move(-0.01, 0); return accept; }
+                        if event.text == Key.RightArrow { self.move(0.01, 0); return accept; }
+                        if event.text == Key.UpArrow { self.move(0, 0.01); return accept; }
+                        if event.text == Key.DownArrow { self.move(0, -0.01); return accept; }
+                        return reject;
+                    }
+                    touch := TouchArea {
+                        function send() {
+                            root.depth = Math.clamp(self.mouse-x / self.width, 0, 1);
+                            root.light = 1 - Math.clamp(self.mouse-y / self.height, 0, 1);
+                            root.picked(0);
+                        }
+                        mouse-cursor: crosshair;
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                keys.focus();
+                                touch.send();
+                            }
+                        }
+                        moved => { if self.pressed { touch.send(); } }
+                    }
+                }
+            }
+            Strip {
+                label: @tr("Tom");
+                value: root.tone / 360;
+                moved(v) => {
+                    // 360 é o mesmo vermelho do 0, e voltaria sozinho para o começo da faixa.
+                    root.tone = Math.min(359.9, v * 360);
+                    root.picked(0);
+                }
+                // Num degradê só, o desenhista do Slint deixa um risco vazio entre duas cores.
+                for sixth in 6: Rectangle {
+                    x: Math.floor(parent.width / 1px * sixth / 6) * 1px;
+                    width: Math.ceil(parent.width / 1px / 6) * 1px + 1px;
+                    background: @linear-gradient(90deg, hsv(sixth * 60, 1, 1), hsv((sixth + 1) * 60, 1, 1));
+                }
+            }
+            if !root.solid: Strip {
+                label: @tr("Opacidade da cor");
+                value: root.cover / 100;
+                moved(v) => {
+                    root.cover = Math.round(v * 100);
+                    root.own-cover = root.cover;
+                    root.fill(0);
+                    root.tried(root.current, root.cover);
+                }
+                Checkers { cell: 5px; }
+                Rectangle { background: @linear-gradient(90deg, root.current.with-alpha(0), root.current); }
+            }
+        }
+        VerticalLayout {
+            spacing: 8px;
+            alignment: start;
+            // 48 cores: onze tons e os cinzas, do claro ao escuro.
+            for row in 4: HorizontalLayout {
+                spacing: 3px;
+                for column in 12: Ready {
+                    width: 19px;
+                    height: 19px;
+                    value: column == 11 ? hsv(0, 0, row == 0 ? 1 : row == 1 ? 0.7 : row == 2 ? 0.38 : 0)
+                        : hsv(column * 360 / 11, row == 0 ? 0.38 : row == 1 ? 0.78 : row == 2 ? 0.86 : 0.9, row == 0 ? 1 : row == 1 ? 0.95 : row == 2 ? 0.68 : 0.36);
+                    label: root.write(self.value);
+                    chosen => {
+                        root.take(self.value);
+                        root.picked(0);
+                    }
+                }
+            }
+            Letter { text: @tr("Mais claro e mais escuro"); }
+            HorizontalLayout {
+                spacing: 3px;
+                for step in 8: Ready {
+                    height: 24px;
+                    horizontal-stretch: 1;
+                    value: step < 4 ? root.current.mix(#ffffff, 0.2 + step * 0.2) : root.current.mix(#000000, 1 - (step - 3) * 0.2);
+                    label: root.write(self.value);
+                    chosen => {
+                        root.take(self.value);
+                        root.picked(0);
+                    }
+                }
+            }
+            Letter { text: @tr("Do Windows e do Kage"); }
+            HorizontalLayout {
+                spacing: 3px;
+                for color[i] in [root.windows-color, #0a0a0a, #ff5010, #d4430c, #fff8f0]: Ready {
+                    height: 24px;
+                    horizontal-stretch: 1;
+                    value: color;
+                    label: i == 0 ? @tr("Cor de destaque do Windows") : root.write(color);
+                    chosen => {
+                        root.take(color);
+                        root.picked(0);
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Segmented {
+            width: 124px;
+            options: ["RGB", "HSV"];
+            selected <=> root.model;
+            changed(_) => { root.fill(0); }
+        }
+        Letter { text: root.model == 0 ? "R" : "H"; }
+        first := TextBox {
+            width: 54px;
+            placeholder: root.model == 0 ? "R" : "H";
+            edited(_) => { root.typed-numbers(); }
+            left => { root.left(); }
+        }
+        Letter { text: root.model == 0 ? "G" : "S"; }
+        second := TextBox {
+            width: 54px;
+            placeholder: root.model == 0 ? "G" : "S";
+            edited(_) => { root.typed-numbers(); }
+            left => { root.left(); }
+        }
+        Letter { text: root.model == 0 ? "B" : "V"; }
+        third := TextBox {
+            width: 54px;
+            placeholder: root.model == 0 ? "B" : "V";
+            edited(_) => { root.typed-numbers(); }
+            left => { root.left(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        code := TextBox {
+            width: 104px;
+            placeholder: "#1E90FF";
+            edited(text) => {
+                // Um código pela metade não vale: a cor de antes fica até ele fechar. Completo, a resposta é a
+                // mesma para qualquer cor de reserva.
+                if root.read(text, #000001) == root.read(text, #000002) {
+                    root.take(root.read(text, root.current));
+                    if root.own-cover == 0 { root.own-cover = 100; }
+                }
+                root.cover = root.read-opacity(text, root.own-cover);
+                root.fill(1);
+                root.tried(root.current, root.cover);
+            }
+            left => { root.left(); }
+        }
+        amount := TextBox {
+            visible: !root.solid;
+            width: root.solid ? 0px : 54px;
+            placeholder: "%";
+            edited(text) => {
+                root.cover = root.number(text, 100);
+                root.own-cover = root.cover;
+                root.fill(3);
+                root.tried(root.current, root.cover);
+            }
+            left => { root.left(); }
+        }
+        if !root.solid: Letter { text: "%"; }
+    }
+}

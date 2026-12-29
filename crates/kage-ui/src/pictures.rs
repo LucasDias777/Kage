@@ -7,7 +7,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::SystemTime;
@@ -26,7 +26,7 @@ pub enum Frame {
 }
 
 /// Fundo das prévias de skin (`Theme.preview`). A prévia sai já pintada sobre ele.
-const PREVIEW_BACKGROUND: [u8; 3] = [0x1c, 0x1e, 0x26];
+const PREVIEW_BACKGROUND: [u8; 3] = [0x1a, 0x1a, 0x1a];
 
 /// Menor largura de um card. Na grade eles crescem até ocupar a fileira inteira.
 const CARD: f32 = 270.0;
@@ -228,6 +228,8 @@ fn deliver() {
 
 /// Item de lista com foto.
 pub trait Pictured: Clone + 'static {
+    /// O mesmo card, sem contar a foto.
+    fn same(&self, other: &Self) -> bool;
     fn show(&mut self, picture: Picture);
 }
 
@@ -245,13 +247,47 @@ pub struct Gallery<T: Pictured> {
     changes: ModelNotify,
 }
 
+/// Põe a lista na tela, se ela mudou. Igual, os cards ficam quietos e só as fotos são conferidas.
+pub fn show<T: Pictured>(shown: &ModelRc<T>, frame: Frame, rows: impl Iterator<Item = (PathBuf, T)>, set: impl FnOnce(ModelRc<T>)) {
+    let rows: Vec<(Arc<Path>, T)> = rows.map(|(path, item)| (Arc::from(path), item)).collect();
+    let is_same = |gallery: &&Gallery<T>| {
+        gallery.rows.len() == rows.len() && gallery.rows.iter().zip(&rows).all(|((path, item), (new_path, new))| path == new_path && item.same(new))
+    };
+    match shown.as_any().downcast_ref::<Gallery<T>>().filter(is_same) {
+        Some(gallery) => gallery.check(),
+        None => set(Gallery::model(frame, rows)),
+    }
+}
+
+/// Fotos que vão aparecer se a pessoa for em frente: entram no fim da fila.
+pub fn ahead(frame: Frame, paths: impl Iterator<Item = PathBuf>) {
+    SHELF.with_borrow_mut(|s| {
+        for key in paths.map(|path| (Arc::from(path), frame)) {
+            if !s.stored.contains_key(&key) {
+                s.ask(&key, None, false);
+            }
+        }
+    });
+}
+
 impl<T: Pictured> Gallery<T> {
-    pub fn model(frame: Frame, rows: impl Iterator<Item = (std::path::PathBuf, T)>) -> ModelRc<T> {
-        let rows = rows.map(|(path, item)| (Arc::from(path), item)).collect();
+    fn model(frame: Frame, rows: Vec<(Arc<Path>, T)>) -> ModelRc<T> {
         let gallery = Rc::new(Self { frame, rows, places: OnceCell::new(), changes: ModelNotify::default() });
         let weak: Weak<dyn Arrivals> = Rc::downgrade(&gallery) as Weak<dyn Arrivals>;
         SHELF.with_borrow_mut(|s| s.galleries.push(weak));
         ModelRc::from(gallery)
+    }
+
+    /// A data de cada foto que já está pronta é conferida de novo, por fora.
+    fn check(&self) {
+        SHELF.with_borrow_mut(|s| {
+            for (path, _) in &self.rows {
+                let key = (path.clone(), self.frame);
+                if s.stored.get(&key).is_some_and(|stored| stored.round != s.round) {
+                    s.get(&key);
+                }
+            }
+        });
     }
 
     /// Adianta as fotos em volta do que está à vista, para a rolagem achar tudo pronto.
@@ -453,6 +489,28 @@ pub fn icon(svg: &str, points: f32, scale: f32) -> Image {
         .unwrap_or_default()
 }
 
+/// Para o Slint, duas imagens vazias são diferentes: sem isto, a tela se refaria com o que já está nela.
+pub fn same_image(a: &Image, b: &Image) -> bool {
+    a == b || (a.size().width == 0 && b.size().width == 0)
+}
+
+/// Uma imagem embutida na altura em que aparece, com o contorno suave. Uma vez só, e não a cada quadro.
+pub fn reduced(embedded: &[u8], points: f32, scale: f32) -> Image {
+    let Ok(picture) = image::load_from_memory(embedded) else { return Image::default() };
+    let mut picture = picture.into_rgba8();
+    // Já multiplicada pela transparência: senão a cor de fora entraria no contorno.
+    for pixel in picture.pixels_mut() {
+        let alpha = u16::from(pixel[3]);
+        for channel in 0..3 {
+            pixel[channel] = ((u16::from(pixel[channel]) * alpha + 127) / 255) as u8;
+        }
+    }
+    let height = ((points * scale).round() as u32).max(1);
+    let width = (picture.width() * height + picture.height() / 2) / picture.height();
+    let ready = image::imageops::resize(&picture, width.max(1), height, FilterType::Lanczos3);
+    Image::from_rgba8_premultiplied(SharedPixelBuffer::clone_from_slice(ready.as_raw(), ready.width(), ready.height()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,6 +524,42 @@ mod tests {
     fn photo(look: Look) -> Outcome {
         let (w, h) = Frame::Wallpaper.pixels(look);
         Outcome::Developed { modified: Some(SystemTime::UNIX_EPOCH), pixels: Some(SharedPixelBuffer::new(w, h)) }
+    }
+
+    #[test]
+    fn the_same_list_stays_on_the_screen() {
+        #[derive(Clone)]
+        struct Card(u32);
+        impl Pictured for Card {
+            fn same(&self, other: &Self) -> bool {
+                self.0 == other.0
+            }
+            fn show(&mut self, _: Picture) {}
+        }
+        let rows = |numbers: [u32; 3]| numbers.map(|n| (PathBuf::from(format!("{n}.jpg")), Card(n))).into_iter();
+        let mut shown = ModelRc::default();
+        let mut swaps = 0;
+        for numbers in [[1, 2, 3], [1, 2, 3], [1, 3, 2], [1, 3, 2]] {
+            let mut next = None;
+            super::show(&shown, Frame::Wallpaper, rows(numbers), |list| next = Some(list));
+            if let Some(list) = next {
+                (shown, swaps) = (list, swaps + 1);
+            }
+        }
+        assert_eq!(swaps, 2, "só a primeira lista e a ordem nova trocam");
+        assert!(same_image(&Image::default(), &Image::default()), "para o Slint, duas vazias são diferentes");
+        assert!(!same_image(&Image::default(), &reduced(include_bytes!("../../../assets/brand/kage-icon-256.png"), 16.0, 1.0)));
+    }
+
+    #[test]
+    fn the_logo_comes_in_the_exact_size_of_the_screen() {
+        let size = |points, scale| {
+            let ready = reduced(include_bytes!("../../../assets/brand/kage-logo-escuro.webp"), points, scale).size();
+            (ready.width, ready.height)
+        };
+        assert_eq!([size(24.0, 1.0), size(48.0, 1.0)], [(77, 24), (154, 48)]);
+        assert_eq!([size(24.0, 1.5), size(48.0, 1.5)], [(115, 36), (231, 72)]);
+        assert_eq!(reduced(b"nada", 24.0, 1.0).size().width, 0, "sem a imagem, fica o lugar vazio");
     }
 
     #[test]
@@ -540,7 +634,7 @@ mod tests {
         RgbaImage::from_fn(100, 400, |_, y| image::Rgba([255, 255, 255, if y < 200 { 255 } else { 0 }])).save(&tall).unwrap();
         let out = develop(&tall, Frame::Skin, (246, 108)).unwrap();
         let at = |x: usize, y: usize| out.as_slice()[y * 246 + x];
-        let background = Rgb8Pixel::new(0x1c, 0x1e, 0x26);
+        let background = Rgb8Pixel::new(0x1a, 0x1a, 0x1a);
         assert_eq!(at(0, 54), background, "sobra dos lados");
         assert_eq!(at(123, 10), Rgb8Pixel::new(255, 255, 255));
         assert_eq!(at(123, 100), background, "a parte transparente mostra o fundo");

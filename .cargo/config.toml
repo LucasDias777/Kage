@@ -1,0 +1,4 @@
+# O que o Kage usa do Visual C++ vai dentro dos arquivos dele: num Windows recém-instalado o
+# VCRUNTIME140.dll não existe, e o programa nem abriria.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

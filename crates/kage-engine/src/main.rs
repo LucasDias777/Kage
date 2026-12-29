@@ -16,6 +16,7 @@
 //!   --skins                       desenha as skins ativas do Rainmeter.ini
 //! Conferência de skin: kage-engine --render-skin <skin.ini> <saida.png> [pasta das skins]
 //! Visualização na janela do Kage: kage-engine --preview-skin <skin.ini>   (imagens pela saída)
+//! Barra de tarefas: kage-engine --taskbar [processo do motor]   (o motor abre e fecha sozinho)
 
 // Na versão final o motor é programa de janela: iniciando com o Windows, não abre console. Chamado
 // de um terminal, ele se liga ao console de quem chamou para as mensagens continuarem aparecendo.
@@ -40,6 +41,7 @@ mod skinhost;
 mod skins;
 mod surface;
 mod sysinfo;
+mod taskbar;
 mod thumb;
 mod toast;
 mod tray;
@@ -163,7 +165,12 @@ fn main() -> ExitCode {
         });
     }
     if raw.is_empty() {
-        return exit_code(run_from_config());
+        // Sem console, o erro só chega a alguém pelo registro.
+        return exit_code(run_from_config().inspect_err(|e| log(&format!("O motor não abriu: {e}"))));
+    }
+    if raw.first().is_some_and(|a| a == taskbar::ARG) {
+        LOG_OF_TASKBAR.store(true, Ordering::Relaxed);
+        return exit_code(kage_taskbar::run(raw.get(1).and_then(|pid| pid.parse().ok()), log));
     }
     if matches!(raw.first().map(String::as_str), Some("--thumbnail" | "--shrink")) {
         let (Some(input), Some(output)) = (raw.get(1), raw.get(2)) else {
@@ -373,12 +380,18 @@ fn run_from_config() -> windows_core::Result<()> {
         }
         let window = watch::SystemWindow::create()?;
         log(&format!("Motor do Kage iniciado. Configuração: {}", kage_core::config_path().display()));
-        let mut gpu = gpu::Gpu::new()?;
-        let mut host = skinhost::SkinHost::new(true)?;
         let mut config = load_config();
         tray::init(window.hwnd());
         tray::set_visible(config.general.tray_icon);
         carousel::configure(&config.carousel);
+        // Antes da placa de vídeo: a barra não depende dela.
+        taskbar::follow(&config.taskbar);
+        let Some(mut gpu) = wait_for_gpu() else {
+            taskbar::stop();
+            tray::remove();
+            return Ok(());
+        };
+        let mut host = skinhost::SkinHost::new(true)?;
         // Já passou da hora enquanto o computador estava desligado: começa pelo próximo.
         carousel::poll(true);
         if watch::take_reload() {
@@ -406,6 +419,7 @@ fn run_from_config() -> windows_core::Result<()> {
                     let next = load_config();
                     tray::set_visible(next.general.tray_icon);
                     carousel::configure(&next.carousel);
+                    taskbar::follow(&next.taskbar);
                     let monitors = monitors::enumerate();
                     host.apply(&skin_list(&next), &next.skins.favorites, &monitors);
                     let rebuild = from_config::args(&next, &monitors) != scene;
@@ -450,6 +464,7 @@ fn run_from_config() -> windows_core::Result<()> {
             }
         }
         tray::remove();
+        taskbar::stop();
         log("Motor do Kage encerrado.");
         Ok(())
     })
@@ -461,6 +476,16 @@ fn run_from_config() -> windows_core::Result<()> {
 fn recreate_gpu(host: &mut skinhost::SkinHost) -> Option<gpu::Gpu> {
     log("A placa de vídeo reiniciou (driver trocado ou recuperado); refazendo a GPU, o wallpaper e as skins.");
     host.release_gpu();
+    let fresh = wait_for_gpu();
+    if fresh.is_some() {
+        log("GPU pronta de novo.");
+    }
+    fresh
+}
+
+/// Cria a GPU, esperando enquanto ela não está pronta (driver instalando, computador ligando). `None` se
+/// pediram para fechar no meio.
+fn wait_for_gpu() -> Option<gpu::Gpu> {
     let mut last_error = None;
     loop {
         pump_messages();
@@ -468,19 +493,18 @@ fn recreate_gpu(host: &mut skinhost::SkinHost) -> Option<gpu::Gpu> {
             return None;
         }
         match gpu::Gpu::new() {
-            Ok(fresh) if !fresh.is_lost() => {
-                log("GPU pronta de novo.");
-                return Some(fresh);
-            }
+            Ok(fresh) if !fresh.is_lost() => return Some(fresh),
             Ok(_) => {}
             Err(e) => {
-                let message = format!("A GPU ainda não voltou: {e}");
+                let message = format!("A GPU ainda não está pronta: {e}");
                 if last_error.as_ref() != Some(&message) {
                     log(&message);
                     last_error = Some(message);
                 }
             }
         }
+        taskbar::poll();
+        tray::poll();
         unsafe {
             MsgWaitForMultipleObjects(None, false, GPU_RETRY.as_millis() as u32, QS_ALLINPUT);
         }
@@ -517,6 +541,8 @@ fn idle(gpu: &gpu::Gpu, host: &mut skinhost::SkinHost, on_reload: &mut OnReload)
             return Outcome::Quit;
         }
         carousel::poll(!tray::user_paused());
+        taskbar::poll();
+        tray::poll();
         if watch::take_reload() && on_reload(host) {
             return Outcome::Reload;
         }
@@ -844,6 +870,8 @@ fn play(
         }
         let visible = !tray::user_paused() && !reasons.iter().all(|r| r.as_ref().is_some_and(hides));
         carousel::poll(visible);
+        taskbar::poll();
+        tray::poll();
         if let Some(before) = &mut before {
             before.tick(gpu);
         }
@@ -1155,6 +1183,9 @@ fn private_memory_mb() -> u64 {
 }
 
 /// Registro no console e em `%APPDATA%\Kage\engine.log` (o motor aberto pela janela não tem console).
+/// Este processo é o da barra de tarefas, com registro próprio.
+static LOG_OF_TASKBAR: AtomicBool = AtomicBool::new(false);
+
 fn log(message: &str) {
     use std::io::Write;
     use std::sync::{Mutex, OnceLock};
@@ -1164,7 +1195,8 @@ fn log(message: &str) {
     let line = format!("[{:02}:{:02}:{:02}] {message}", t.wHour, t.wMinute, t.wSecond);
     println!("{line}");
     let file = FILE.get_or_init(|| {
-        let path = kage_core::engine_log_path();
+        let path =
+            if LOG_OF_TASKBAR.load(Ordering::Relaxed) { kage_core::taskbar_log_path() } else { kage_core::engine_log_path() };
         let _ = std::fs::create_dir_all(kage_core::data_dir());
         // Recomeça o arquivo quando passa de 1 MB.
         let too_big = std::fs::metadata(&path).is_ok_and(|m| m.len() > 1024 * 1024);

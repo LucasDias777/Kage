@@ -10,7 +10,7 @@ component Chip inherits Rectangle {
     width: Math.min(row.preferred-width, root.limit);
     height: 22px;
     border-radius: 4px;
-    background: root.strong ? Theme.accent : #0b0f13c8;
+    background: root.strong ? Theme.accent : #0a0a0ac8;
     row := HorizontalLayout {
         padding-left: 8px;
         padding-right: 8px;
@@ -80,7 +80,7 @@ component MonitorBoard inherits Rectangle {
         }
         if !root.incoming && !root.skin && !m.has-thumb: Text {
             text: @tr("Sem wallpaper");
-            color: #8b939b;
+            color: #8f8f8f;
         }
         if root.skin && m.marked: Image {
             width: parent.width * 0.44;

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use kage_text::Language;
 use serde::{Deserialize, Serialize};
 
+use crate::Taskbar;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MediaKind {
@@ -539,6 +541,10 @@ pub struct Config {
     pub performance: Performance,
     pub skins: Skins,
     pub carousel: Carousel,
+    pub taskbar: Taskbar,
+    /// A parte da barra no arquivo não era do formato certo, e virou o padrão.
+    #[serde(skip)]
+    pub taskbar_is_broken: bool,
     pub general: General,
     /// Tamanho e posição da janela; sem isso, ela abre no tamanho original.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -558,6 +564,8 @@ impl Default for Config {
             performance: Performance::default(),
             skins: Skins::default(),
             carousel: Carousel::default(),
+            taskbar: Taskbar::default(),
+            taskbar_is_broken: false,
             general: General::default(),
             window: None,
             side_menu: SideMenu::default(),
@@ -570,12 +578,26 @@ impl Config {
     pub fn load_from(path: &Path) -> Result<Self, String> {
         let mut config: Self = match std::fs::read_to_string(path) {
             // Editores do Windows (e o PowerShell 5) gravam UTF-8 com BOM: o serde não aceita.
-            Ok(text) => serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text))
+            Ok(text) => Self::parse(text.strip_prefix('\u{feff}').unwrap_or(&text))
                 .map_err(|e| format!("config.json inválido: {e}"))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(e) => return Err(format!("não abriu {}: {e}", path.display())),
         };
         config.ensure_skin_ids();
+        Ok(config)
+    }
+
+    /// Um deslize na parte da barra de tarefas não pode custar a biblioteca e as skins: ela é lida à parte.
+    fn parse(text: &str) -> serde_json::Result<Self> {
+        let mut whole: serde_json::Value = serde_json::from_str(text)?;
+        let bar = whole.as_object_mut().and_then(|parts| parts.remove("taskbar"));
+        let mut config: Self = serde_json::from_value(whole)?;
+        if let Some(bar) = bar {
+            match serde_json::from_value(bar) {
+                Ok(bar) => config.taskbar = bar,
+                Err(_) => config.taskbar_is_broken = true,
+            }
+        }
         Ok(config)
     }
 
@@ -738,6 +760,10 @@ impl Config {
                     entry.monitor = Some(id.clone());
                     changed = true;
                 }
+            }
+            if let Some(own) = self.taskbar.monitors.remove(name) {
+                self.taskbar.monitors.entry(id.clone()).or_insert(own);
+                changed = true;
             }
         }
         changed

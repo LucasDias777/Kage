@@ -2,7 +2,7 @@
 // A lógica fica em src/main.rs.
 
 import { Palette } from "std-widgets.slint";
-import { Theme, WallpaperItem, MonitorItem, SkinCard, NavCount, SkinChoice, BackdropItem, AppRuleItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem } from "theme.slint";
+import { Theme, WallpaperItem, MonitorItem, SkinCard, PageInfo, NavCount, SkinChoice, BackdropItem, AppRuleItem, BarNav, BarLookItem, BarWindowItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem } from "theme.slint";
 import {
     Icon, IconButton, CaptionButton, TabRow, TopTab, TextBox, MenuEntry, MenuSeparator, Flyout, DropDown, ToggleSwitch, Check,
     RangeSlider, PausePlay, Segmented, PrimaryButton, SecondaryButton, TextButton, SoonBadge, SectionHeader, SettingsSection, SettingsCard,
@@ -12,9 +12,12 @@ import { WindowCard } from "window-card.slint";
 import { AddDialog } from "add-dialog.slint";
 import { CarouselDialog } from "carousel-dialog.slint";
 import { UpdateCard } from "update-card.slint";
+import { TaskbarPage } from "taskbar-page.slint";
+import { ColorDialog } from "color-dialog.slint";
 import { UseDialog, SkinScreensDialog, MonitorsDialog } from "screens.slint";
+import { PageBar } from "pages.slint";
 
-export { Theme, WallpaperItem, MonitorItem, SkinCard, NavCount, SkinChoice, BackdropItem, AppRuleItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem }
+export { Theme, WallpaperItem, MonitorItem, SkinCard, PageInfo, NavCount, SkinChoice, BackdropItem, AppRuleItem, BarNav, BarLookItem, BarWindowItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem }
 
 // Um número do motor, com o ícone do que ele mede.
 component EngineNumber inherits HorizontalLayout {
@@ -265,7 +268,7 @@ component WallpaperCard inherits Rectangle {
             y: 10px;
             text: item.kind;
         }
-        // Wallpaper em uso: a barra azul embaixo.
+        // Wallpaper em uso: a barra de destaque embaixo.
         if item.in-use: Rectangle {
             y: parent.height - 3px;
             height: 3px;
@@ -326,6 +329,11 @@ component WallpaperCard inherits Rectangle {
                 clicked => { menu.close(); root.customize(); }
             }
             MenuEntry {
+                icon: @image-url("icons/pencil.svg");
+                text: @tr("Editar");
+                clicked => { menu.close(); root.edit(); }
+            }
+            MenuEntry {
                 icon: @image-url("icons/folder.svg");
                 text: @tr("Mostrar na pasta");
                 clicked => { menu.close(); root.reveal(); }
@@ -346,11 +354,6 @@ component WallpaperCard inherits Rectangle {
                 text: @tr("Mover para a Lixeira");
                 danger: true;
                 clicked => { menu.close(); root.trash(); }
-            }
-            MenuEntry {
-                icon: @image-url("icons/pencil.svg");
-                text: @tr("Editar");
-                clicked => { menu.close(); root.edit(); }
             }
         }
     }
@@ -389,7 +392,7 @@ component SkinCardView inherits Rectangle {
         }
         if !item.has-preview && !item.waiting: Text {
             text: @tr("Gerando prévia…");
-            color: #8b939b;
+            color: #8f8f8f;
         }
         Badge {
             x: 10px;
@@ -644,7 +647,7 @@ export component App inherits Window {
     function open-add() {
         if !(root.add-step == 2 && root.add-kind == 0) {
             root.add-again();
-            root.add-kind = root.tab;
+            root.add-kind = root.tab == 1 ? 1 : 0;
         }
         root.dialog = 1;
     }
@@ -763,6 +766,73 @@ export component App inherits Window {
     in-out property <bool> s-snap;
     in-out property <bool> s-save;
 
+    // Barra de tarefas
+    in-out property <bool> bar-on;
+    in property <[BarNav]> bar-nav;
+    in-out property <int> bar-row;
+    in-out property <bool> bar-scene-on;
+    in property <BarLookItem> bar-look;
+    in-out property <int> bar-style;
+    in-out property <bool> bar-peek;
+    in-out property <bool> bar-line;
+    in-out property <bool> bar-sync;
+    in property <[string]> bar-monitors;
+    in-out property <int> bar-monitor;
+    callback set-bar-sync(bool);
+    callback select-bar-monitor(int);
+    callback copy-bar-to-all();
+    in property <[BarWindowItem]> bar-rules;
+    in property <[BarWindowItem]> bar-ignored;
+    in property <[string]> bar-open-programs;
+    in property <string> bar-rival;
+    in property <bool> bar-no-effects;
+    in property <bool> bar-windows-11;
+    in property <image> bar-wallpaper;
+    in property <image> bar-blurred;
+    in property <bool> bar-has-wallpaper;
+    in property <bool> bar-running;
+    in property <bool> bar-resting;
+    in property <bool> bar-stuck;
+    callback try-bar-again();
+    callback forget-bar-slide();
+    in property <string> bar-usage;
+    // A cor aberta no seletor, no diálogo 14.
+    in property <BarLookItem> picking;
+    in property <color> windows-color;
+    callback set-bar-on(bool);
+    callback select-bar-row(int);
+    callback set-bar-scene-on(bool);
+    callback set-bar-style(int);
+    callback set-bar-opacity(float);
+    callback set-bar-peek(bool);
+    callback set-bar-line(bool);
+    callback set-bar-blur(float);
+    callback try-bar-blur(float);
+    callback pick-bar-color(int);
+    callback try-bar-color(color, float);
+    callback set-bar-color(color, float);
+    // Fechou o seletor sem escolher: a barra volta ao que está gravado.
+    callback forget-bar-color();
+    pure callback read-color(string, color) -> color;
+    pure callback read-opacity(string, float) -> float;
+    pure callback write-color(color) -> string;
+    callback add-bar-rule(int, string);
+    callback set-bar-rule-style(int, int);
+    callback set-bar-rule-peek(int, bool);
+    callback set-bar-rule-line(int, bool);
+    // A aparência fora de foco da regra i é a número 1000 + i nos outros pedidos.
+    callback set-bar-rule-away(int, bool);
+    callback remove-bar-rule(int);
+    callback add-bar-ignored(int, string);
+    callback remove-bar-ignored(int);
+    callback close-bar-rival();
+    callback open-bar-log();
+    callback restart-bar();
+    callback restore-bar();
+    // A aba abriu: hora de ver os programas abertos e se outro mexe na barra.
+    callback bar-shown();
+    changed tab => { if root.tab == 2 { root.bar-shown(); } }
+
     // Geral e sistema
     // 0 português, 1 inglês, 2 espanhol
     in-out property <int> language;
@@ -820,6 +890,9 @@ export component App inherits Window {
     callback close-skin-preview();
     changed dialog => {
         if root.dialog != 12 { root.close-skin-preview(); }
+        if root.dialog != 14 { root.forget-bar-color(); }
+        if root.dialog == 13 { root.carousel-shown(); }
+        if root.dialog == 9 { root.brand-shown(); }
         // Atualizações e Novidades já dizem o que o cartão diz.
         if (root.dialog == 10 || root.dialog == 11) && root.update-state != 4 && root.update-state != 5 { root.update-card = 0; }
     }
@@ -845,8 +918,12 @@ export component App inherits Window {
     in-out property <length> menu-width: 248px;
     // A largura só anda aos poucos quando se clica: arrastando a borda, ela acompanha o mouse.
     property <bool> menu-moves;
-    property <length> menu-shown: root.menu-closed ? 56px : root.menu-width;
+    property <length> menu-rests: root.menu-closed ? 56px : root.menu-width;
+    property <length> menu-shown: root.menu-rests;
     animate menu-shown { duration: root.menu-moves ? Theme.slide : 0ms; easing: ease-out; }
+    // Quanto falta para a barra chegar. A tela ao lado já nasce na largura final e só desliza: mudando de
+    // largura a cada quadro, todos os cards seriam refeitos.
+    property <length> menu-lag: root.menu-rests - root.menu-shown;
     property <float> menu-open: Math.clamp((root.menu-shown - 56px) / (root.menu-width - 56px), 0, 1);
     property <length> menu-margin: 8px + root.menu-open * 8px;
     property <string> menu-tip;
@@ -870,7 +947,18 @@ export component App inherits Window {
     }
     callback refresh-library();
     // (primeiro card, quantos) à vista: as fotos em volta já vão sendo abertas.
+    // O Sobre ou o cartão de atualização abriu: a marca é desenhada agora, no tamanho deles.
+    callback brand-shown();
+    changed update-card => { root.brand-shown(); }
+    // O diálogo Carrossel abriu: os cards dele são montados agora.
+    callback carousel-shown();
+    in property <PageInfo> library-pages;
+    in property <PageInfo> skin-pages;
+    // A página pedida, contando de 1.
+    callback go-library-page(int);
+    callback go-skin-page(int);
     callback library-at(int, int);
+    callback prepare-next-page();
     callback skins-at(int, int);
     // Largura dos cards agora: as fotos são refeitas nesse tamanho quando ela para de mudar.
     callback cards-sized(length);
@@ -930,13 +1018,13 @@ export component App inherits Window {
             HorizontalLayout {
                 padding-left: 14px;
                 spacing: 10px;
-                // Logo com a escrita da própria arte: a versão neon no escuro, a de vidro no claro.
+                // A logo com a escrita da própria arte; a parte clara dela vira preta no tema claro.
                 VerticalLayout {
                     alignment: center;
                     Image {
-                        height: 30px;
+                        height: 24px;
                         width: self.height * self.source.width / self.source.height;
-                        source: Theme.dark ? @image-url("../../../assets/brand/kage-logo-dark.png") : @image-url("../../../assets/brand/kage-logo-light.png");
+                        source: Drawn.logo;
                         image-fit: contain;
                     }
                 }
@@ -1000,8 +1088,8 @@ export component App inherits Window {
                 padding-bottom: 4px;
                 spacing: 4px;
                 if !root.settings-open: TabRow {
-                    bar-x: root.tab == 0 ? library.x + library.content-x : skins.x + skins.content-x;
-                    bar-width: root.tab == 0 ? library.content-width : skins.content-width;
+                    bar-x: root.tab == 0 ? library.x + library.content-x : root.tab == 1 ? skins.x + skins.content-x : taskbar.x + taskbar.content-x;
+                    bar-width: root.tab == 0 ? library.content-width : root.tab == 1 ? skins.content-width : taskbar.content-width;
                     library := TopTab {
                         icon: @image-url("icons/layout-grid.svg");
                         label: @tr("Minha biblioteca");
@@ -1016,6 +1104,15 @@ export component App inherits Window {
                         label: @tr("Skins");
                         active: root.tab == 1;
                         clicked => { root.tab = 1; }
+                    }
+                    taskbar := TopTab {
+                        icon: @image-url("icons/panel-bottom.svg");
+                        label: @tr("Barra de tarefas");
+                        active: root.tab == 2;
+                        clicked => {
+                            root.tab = 2;
+                            root.skin-detail-open = false;
+                        }
                     }
                 }
                 if root.settings-open: VerticalLayout {
@@ -1088,7 +1185,7 @@ export component App inherits Window {
                             clicked => { root.settings-open = true; }
                         }
                         // Mais opções: Tema, Atualizações, Novidades e Sobre o Kage. O pontinho
-                        // azul avisa que há versão nova.
+                        // de destaque avisa que há versão nova.
                         Rectangle {
                             width: more-button.width;
                             more-button := IconButton {
@@ -1234,7 +1331,7 @@ export component App inherits Window {
                 }
                 VerticalLayout {
                     padding-left: 32px;
-                    padding-right: 32px;
+                    padding-right: 32px + root.menu-lag;
                     padding-top: 22px;
                     spacing: 0px;
                     Text {
@@ -1325,7 +1422,7 @@ export component App inherits Window {
                         property <int> first;
                         property <int> slots: (Math.ceil(self.height / self.tier) + 1) * self.columns;
                         property <length> bottom: Math.min(0px, self.height - self.content-height);
-                        property <string> shown: root.filter + "/" + root.search-text;
+                        property <string> shown: root.library-pages.page + "/" + root.filter + "/" + root.search-text;
                         content-width: self.width;
                         content-height: Math.ceil(root.wallpapers.length / self.columns) * self.tier;
                         init => {
@@ -1340,7 +1437,7 @@ export component App inherits Window {
                             self.density-before = self.density;
                         }
                         changed passing => { self.first = self.passing; root.library-at(self.first, self.slots); }
-                        // Outro filtro ou outra busca começa do alto; com menos cards, não sobra vazio.
+                        // Outra página, outro filtro ou outra busca começa do alto; com menos cards, não sobra vazio.
                         changed shown => { self.at-end = false; self.content-y = 0; root.library-at(self.first, self.slots); }
                         changed bottom => { self.content-y = self.at-end ? self.bottom : Math.max(self.content-y, self.bottom); }
                         for slot in self.slots: WallpaperCard {
@@ -1382,6 +1479,10 @@ export component App inherits Window {
                                 }
                             }
                         }
+                    }
+                    if root.library-pages.total > 0: PageBar {
+                        info: root.library-pages;
+                        go(page) => { root.go-library-page(page); }
                     }
                 }
             }
@@ -1452,7 +1553,7 @@ export component App inherits Window {
                 // Grade das skins
                 if !root.skin-detail-open: VerticalLayout {
                     padding-left: 32px;
-                    padding-right: 32px;
+                    padding-right: 32px + root.menu-lag;
                     padding-top: 22px;
                     spacing: 0px;
                     Text {
@@ -1486,7 +1587,7 @@ export component App inherits Window {
                             vertical-alignment: center;
                         }
                         Text {
-                            text: (root.skin-cards.length == 1 ? @tr("1 skin · até {} ligadas ao mesmo tempo", root.max-skins) : @tr("{} skins · até {} ligadas ao mesmo tempo", root.skin-cards.length, root.max-skins));
+                            text: (root.skin-pages.total == 1 ? @tr("1 skin · até {} ligadas ao mesmo tempo", root.max-skins) : @tr("{} skins · até {} ligadas ao mesmo tempo", root.skin-pages.total, root.max-skins));
                             color: Theme.secondary;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
@@ -1546,7 +1647,7 @@ export component App inherits Window {
                         property <int> first;
                         property <int> slots: (Math.ceil(self.height / self.tier) + 1) * self.columns;
                         property <length> bottom: Math.min(0px, self.height - self.content-height);
-                        property <string> shown: root.skin-filter + "/" + root.skin-search-text;
+                        property <string> shown: root.skin-pages.page + "/" + root.skin-filter + "/" + root.skin-search-text;
                         content-width: self.width;
                         content-height: Math.ceil(root.skin-cards.length / self.columns) * self.tier;
                         init => {
@@ -1605,6 +1706,10 @@ export component App inherits Window {
                             }
                         }
                     }
+                    if root.skin-pages.total > 0: PageBar {
+                        info: root.skin-pages;
+                        go(page) => { root.go-skin-page(page); }
+                    }
                 }
 
                 // Configurações de uma skin, por tela
@@ -1612,7 +1717,7 @@ export component App inherits Window {
                     content-width: self.width;
                     content-height: detail.preferred-height;
                     detail := VerticalLayout {
-                        width: detail-scroll.width;
+                        width: detail-scroll.width - root.menu-lag;
                         padding-left: 24px;
                         padding-right: 24px;
                         padding-top: 16px;
@@ -1931,6 +2036,122 @@ export component App inherits Window {
                             }
                         }
                     }
+                }
+            }
+
+            // ---------- Barra de tarefas ----------
+            if !root.settings-open && root.tab == 2: HorizontalLayout {
+                Rectangle {
+                    width: root.menu-shown;
+                    clip: true;
+                    background: Theme.pane;
+                    VerticalLayout {
+                        padding: 16px;
+                        padding-top: 20px;
+                        padding-left: root.menu-margin;
+                        padding-right: root.menu-margin;
+                        spacing: 2px;
+                        Text {
+                            opacity: root.menu-open;
+                            text: @tr("BARRA DE TAREFAS");
+                            color: Theme.accent-text;
+                            font-size: 12px;
+                            font-weight: 600;
+                            letter-spacing: 1px;
+                            height: 30px;
+                            vertical-alignment: center;
+                        }
+                        Flickable {
+                            vertical-stretch: 1;
+                            content-width: self.width;
+                            content-height: scenes.preferred-height;
+                            scenes := NavList {
+                                width: parent.width;
+                                height: self.preferred-height;
+                                selected: root.bar-row;
+                                for row[i] in root.bar-nav: NavItem {
+                                    icon: row.scene == 0 ? @image-url("icons/monitor.svg") : row.scene == 1 ? @image-url("icons/app-window.svg") : row.scene == 2 ? @image-url("icons/maximize.svg") : row.scene == 3 ? @image-url("icons/grid-2x2.svg") : row.scene == 4 ? @image-url("icons/search.svg") : row.scene == 5 ? @image-url("icons/panels-top-left.svg") : row.scene == 6 ? @image-url("icons/leaf.svg") : row.scene == 7 ? @image-url("icons/eye-off.svg") : @image-url("icons/wrench.svg");
+                                    label: row.label;
+                                    count: row.note;
+                                    marked: row.on;
+                                    active: root.bar-row == i;
+                                    open: root.menu-open;
+                                    hovering(on, y) => { root.point-menu(on, y, self.label); }
+                                    clicked => { root.select-bar-row(i); }
+                                }
+                            }
+                        }
+                        Rectangle { height: 8px; }
+                        MenuFooter {
+                            skins-on: root.active-skins;
+                            skins-max: root.max-skins;
+                            running: root.engine-running;
+                            memory: root.engine-memory;
+                            cpu: root.engine-cpu;
+                            open: root.menu-open;
+                            hovering(on, y, words) => { root.point-menu(on, y, words); }
+                        }
+                    }
+                }
+                Rectangle {
+                    width: 1px;
+                    background: Theme.stroke;
+                }
+                TaskbarPage {
+                    lag: root.menu-lag;
+                    on <=> root.bar-on;
+                    place: root.bar-nav[root.bar-row];
+                    scene-on <=> root.bar-scene-on;
+                    look: root.bar-look;
+                    style <=> root.bar-style;
+                    peek <=> root.bar-peek;
+                    line <=> root.bar-line;
+                    sync <=> root.bar-sync;
+                    starts <=> root.start-with-windows;
+                    set-starts(v) => { root.set-start-with-windows(v); }
+                    monitors: root.bar-monitors;
+                    monitor <=> root.bar-monitor;
+                    set-sync(v) => { root.set-bar-sync(v); }
+                    select-monitor(i) => { root.select-bar-monitor(i); }
+                    copy-to-all => { root.copy-bar-to-all(); }
+                    rules: root.bar-rules;
+                    ignored: root.bar-ignored;
+                    open-programs: root.bar-open-programs;
+                    rival: root.bar-rival;
+                    no-effects: root.bar-no-effects;
+                    windows-11: root.bar-windows-11;
+                    open-windows-colors => { root.open-color-settings(); }
+                    wallpaper: root.bar-wallpaper;
+                    blurred: root.bar-blurred;
+                    has-wallpaper: root.bar-has-wallpaper;
+                    running: root.bar-running;
+                    resting: root.bar-resting;
+                    stuck: root.bar-stuck;
+                    try-again => { root.try-bar-again(); }
+                    slide-dropped => { root.forget-bar-slide(); }
+                    usage: root.bar-usage;
+                    set-on(v) => { root.set-bar-on(v); }
+                    set-scene-on(v) => { root.set-bar-scene-on(v); }
+                    set-style(i) => { root.set-bar-style(i); }
+                    set-opacity(v) => { root.set-bar-opacity(v); }
+                    try-opacity(v) => { root.try-bar-color(root.bar-look.color, v); }
+                    set-peek(v) => { root.set-bar-peek(v); }
+                    set-line(v) => { root.set-bar-line(v); }
+                    set-blur(v) => { root.set-bar-blur(v); }
+                    try-blur(v) => { root.try-bar-blur(v); }
+                    pick-color(i) => { root.pick-bar-color(i); }
+                    add-rule(by, text) => { root.add-bar-rule(by, text); }
+                    set-rule-style(i, style) => { root.set-bar-rule-style(i, style); }
+                    set-rule-peek(i, v) => { root.set-bar-rule-peek(i, v); }
+                    set-rule-line(i, v) => { root.set-bar-rule-line(i, v); }
+                    set-rule-away(i, v) => { root.set-bar-rule-away(i, v); }
+                    remove-rule(i) => { root.remove-bar-rule(i); }
+                    add-ignored(by, text) => { root.add-bar-ignored(by, text); }
+                    remove-ignored(i) => { root.remove-bar-ignored(i); }
+                    close-rival => { root.close-bar-rival(); }
+                    open-log => { root.open-bar-log(); }
+                    restart => { root.restart-bar(); }
+                    restore => { root.restore-bar(); }
                 }
             }
 
@@ -2378,11 +2599,13 @@ export component App inherits Window {
                                 title: @tr("Tema da Barra de Tarefas");
                                 keywords: @tr("transparente");
                                 description: @tr("Alterar a aparência da barra de tarefas do sistema.");
-                                soon: true;
-                                DropDown {
-                                    enabled: false;
-                                    model: [@tr("Desligado")];
-                                    current-index: 0;
+                                SecondaryButton {
+                                    icon: @image-url("icons/brush.svg");
+                                    text: @tr("Abrir");
+                                    clicked => {
+                                        root.settings-open = false;
+                                        root.tab = 2;
+                                    }
                                 }
                             }
                         }
@@ -2549,6 +2772,24 @@ export component App inherits Window {
                                 toggle(i) => { root.toggle-carousel-item(i); }
                                 next => { root.next-in-carousel(); }
                                 close => { root.dialog = 0; }
+                            }
+
+                            // 14. Cor da barra de tarefas
+                            if root.dialog == 14: ColorDialog {
+                                start-color: root.picking.color;
+                                start-opacity: root.picking.opacity;
+                                solid: root.picking.style == 1;
+                                windows-color: root.windows-color;
+                                read(text, now) => { root.read-color(text, now) }
+                                read-opacity(text, now) => { root.read-opacity(text, now) }
+                                write(color) => { root.write-color(color) }
+                                tried(color, opacity) => { root.try-bar-color(color, opacity); }
+                                chosen(color, opacity) => {
+                                    root.set-bar-color(color, opacity);
+                                    root.dialog = 0;
+                                }
+                                canceled => { root.dialog = 0; }
+                                left => { dialog-keys.focus(); }
                             }
 
                             // 12. Visualização da skin, no tamanho em que ela aparece na tela
@@ -2815,9 +3056,9 @@ export component App inherits Window {
                                     spacing: 12px;
                                     HorizontalLayout {
                                         Image {
-                                            height: 60px;
+                                            height: 48px;
                                             width: self.height * self.source.width / self.source.height;
-                                            source: Theme.dark ? @image-url("../../../assets/brand/kage-logo-dark.png") : @image-url("../../../assets/brand/kage-logo-light.png");
+                                            source: Drawn.big-logo;
                                             image-fit: contain;
                                         }
                                         Rectangle { horizontal-stretch: 1; }

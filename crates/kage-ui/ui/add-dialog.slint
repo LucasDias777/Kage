@@ -119,7 +119,7 @@ component AddRow inherits Rectangle {
                 width: 20px;
                 height: 20px;
                 source: root.item.kind == 0 ? @image-url("icons/video.svg") : root.item.kind == 1 ? @image-url("icons/image.svg") : @image-url("icons/image-play.svg");
-                colorize: #8b939b;
+                colorize: #8f8f8f;
             }
         }
         if !root.done: VerticalLayout {
@@ -219,7 +219,7 @@ component SkinPick inherits Rectangle {
         }
         if !root.item.has-preview: Text {
             text: @tr("Desenhando…");
-            color: #8b939b;
+            color: #8f8f8f;
             font-size: 12px;
         }
         Rectangle {

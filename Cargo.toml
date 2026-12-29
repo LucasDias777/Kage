@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kage-core", "crates/kage-engine", "crates/kage-skins", "crates/kage-text", "crates/kage-ui"]
+members = ["crates/kage-core", "crates/kage-engine", "crates/kage-skins", "crates/kage-taskbar", "crates/kage-taskbar-xaml", "crates/kage-text", "crates/kage-ui"]
 
 [workspace.package]
 version = "0.7.0"

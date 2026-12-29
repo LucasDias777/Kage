@@ -5,6 +5,7 @@ use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::thread::LocalKey;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, WPARAM};
@@ -46,6 +47,13 @@ pub fn reload() -> Result<(), String> {
     }
 }
 
+/// Pede ao motor para refazer a barra de tarefas, abrindo o subaplicativo se ele não estiver aberto.
+pub fn redo_bar() {
+    if let Some(hwnd) = window() {
+        let _ = unsafe { PostMessageW(Some(hwnd), kage_core::MSG_START_OVER, WPARAM(0), LPARAM(0)) };
+    }
+}
+
 pub fn stop() {
     if let Some(hwnd) = window() {
         let _ = unsafe { PostMessageW(Some(hwnd), kage_core::MSG_QUIT, WPARAM(0), LPARAM(0)) };
@@ -80,7 +88,7 @@ pub struct Usage {
 /// Leituras mais juntas que isto dão uma porcentagem que pula: vale a anterior.
 const CPU_WINDOW: Duration = Duration::from_millis(1000);
 
-struct CpuReading {
+pub struct CpuReading {
     pid: u32,
     spent: Duration,
     at: Instant,
@@ -92,11 +100,16 @@ pub fn usage() -> Option<Usage> {
     thread_local! {
         static LAST: RefCell<Option<CpuReading>> = const { RefCell::new(None) };
     }
+    usage_of(window()?, &LAST)
+}
+
+/// O gasto do processo dono de uma janela. `last` guarda a leitura anterior dele.
+pub fn usage_of(window: HWND, last: &'static LocalKey<RefCell<Option<CpuReading>>>) -> Option<Usage> {
     let mut pid = 0u32;
-    unsafe { GetWindowThreadProcessId(window()?, Some(&mut pid)) };
+    unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
     let (memory_mb, spent) = measure(pid)?;
     let at = Instant::now();
-    let cpu = LAST.with_borrow_mut(|last| {
+    let cpu = last.with_borrow_mut(|last| {
         let previous = last.as_ref().filter(|l| l.pid == pid);
         if let Some(l) = previous.filter(|l| at - l.at < CPU_WINDOW) {
             return l.cpu;
@@ -154,6 +167,11 @@ pub fn make_blurred(input: &Path, output: &Path) -> bool {
     run(&["--shrink".as_ref(), input.as_os_str(), output.as_os_str(), "48".as_ref()])
 }
 
+/// Um quadro do wallpaper com esta largura.
+pub fn make_sized(input: &Path, output: &Path, width: u32) -> bool {
+    run(&["--shrink".as_ref(), input.as_os_str(), output.as_os_str(), width.to_string().as_ref()])
+}
+
 /// Prévia da skin desenhada pelo motor, com fundo transparente. `root` é a pasta das skins, quando
 /// ela ainda não está instalada.
 pub fn render_skin(ini: &Path, output: &Path, root: Option<&Path>) -> bool {
@@ -173,8 +191,8 @@ pub struct SkinPreview(Child);
 
 impl Drop for SkinPreview {
     fn drop(&mut self) {
+        // Sem esperar ele sair: isso travava a janela até o motor largar a placa de vídeo.
         let _ = self.0.kill();
-        let _ = self.0.wait();
     }
 }
 

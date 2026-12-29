@@ -1,6 +1,6 @@
 //! Ícone do Kage na bandeja do sistema. Duplo clique abre a janela; o clique direito abre o menu:
 //! Abrir o Kage, Fechar todos os wallpapers, Pausar wallpapers, Alterar wallpaper, Customizar
-//! wallpaper, o estado da atualização, Relatar um problema e Sair. Pausado pelo menu, o ícone
+//! wallpaper, Barra de tarefas, o estado da atualização, Relatar um problema e Sair. Pausado pelo menu, o ícone
 //! fica cinza. O motor também procura versão nova (logo depois de abrir e a cada 12 horas) e avisa:
 //! pela janela do Kage, se ela estiver à vista; senão, por uma notificação do Windows; e, se o
 //! Windows não a aceitar, pelo balão do ícone.
@@ -13,21 +13,22 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
-use kage_core::{UiCommand, t, tf};
+use kage_core::{BarScene, BarScenes, BarStyle, UiCommand, t, tf};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint,
     GetObjectW, HBITMAP, HGDIOBJ, ReleaseDC,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
     SHDefExtractIconW, ShellExecuteW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, EnumWindows, GetCursorPos, GetIconInfo, GetPropW,
-    GetSystemMetrics, HICON, ICONINFO, IsIconic, MENU_ITEM_FLAGS, MF_CHECKED, MF_GRAYED, MF_STRING, PostMessageW,
+    HICON, HMENU, ICONINFO, IsIconic, MENU_ITEM_FLAGS, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_STRING, PostMessageW,
     RegisterWindowMessageW, SM_CXSMICON, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, SetMenuDefaultItem, ShowWindow,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_CLOSE, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_CLOSE, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP,
 };
 use windows_core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -42,6 +43,9 @@ pub const MSG_UPDATE_BALLOON: u32 = 0x8000 + 49;
 const NIN_BALLOONUSERCLICK: u32 = 0x0400 + 5;
 const ICON_ID: u32 = 1;
 const ISSUES_URL: &str = "https://github.com/LucasDias777/Kage/issues/new";
+/// O ícone deve estar na bandeja; [`SHOWN`] diz se está.
+static WANTED: AtomicBool = AtomicBool::new(false);
+const TRY_ICON_AGAIN: Duration = Duration::from_secs(3);
 const FIRST_CHECK: Duration = Duration::from_secs(20);
 const CHECK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 
@@ -53,6 +57,21 @@ const ID_CUSTOMIZE: usize = 5;
 const ID_UPDATE: usize = 6;
 const ID_REPORT: usize = 7;
 const ID_EXIT: usize = 8;
+const ID_BAR: usize = 9;
+const ID_BAR_OPTIONS: usize = 10;
+const ID_BAR_REDO: usize = 11;
+const ID_BAR_SYNC: usize = 12;
+/// Os itens de cada situação da barra: a primeira começa aqui, e cada uma tem `BAR_STEP` números. Com cada
+/// monitor por si, os do monitor 1 começam `BAR_MONITOR` depois, os do 2 no dobro, e assim por diante.
+const ID_BAR_SCENES: usize = 100;
+const BAR_STEP: usize = 10;
+const BAR_MONITOR: usize = 100;
+/// Dentro da situação: ligar, os cinco estilos a partir de `BAR_STYLE`, a cor, o botão da área de trabalho e a linha de cima.
+const BAR_ON: usize = 0;
+const BAR_STYLE: usize = 1;
+const BAR_COLOR: usize = 6;
+const BAR_PEEK: usize = 7;
+const BAR_LINE: usize = 8;
 
 /// Estado da procura de versão nova, como o item do menu mostra.
 const CHECKING: u8 = 0;
@@ -95,6 +114,7 @@ pub fn init(owner: HWND) {
 
 /// Mostra ou tira o ícone (opção "Ícone da bandeja do sistema").
 pub fn set_visible(visible: bool) {
+    WANTED.store(visible, Ordering::SeqCst);
     if visible == SHOWN.load(Ordering::SeqCst) {
         return;
     }
@@ -105,6 +125,37 @@ pub fn set_visible(visible: bool) {
     } else {
         notify(NIM_DELETE, |_| {});
         SHOWN.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Com o Windows ainda abrindo, o Explorer pode recusar o ícone. Tenta de novo até ele aceitar.
+pub fn poll() {
+    thread_local! {
+        static TRIED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    }
+    if !WANTED.load(Ordering::SeqCst) || SHOWN.load(Ordering::SeqCst) {
+        return;
+    }
+    if TRIED.get().is_none_or(|at| at.elapsed() >= TRY_ICON_AGAIN) {
+        TRIED.set(Some(std::time::Instant::now()));
+        set_visible(true);
+    }
+}
+
+/// Mudou a escala da tela: o ícone tem outro tamanho.
+fn renew_icons() {
+    let Some(fresh) = load_icons() else { return };
+    let old = ICONS.with(|icons| icons.borrow_mut().replace(fresh));
+    if SHOWN.load(Ordering::SeqCst) {
+        notify(NIM_MODIFY, |_| {});
+    }
+    if let Some((normal, grey)) = old {
+        unsafe {
+            let _ = DestroyIcon(normal);
+            if grey != normal {
+                let _ = DestroyIcon(grey);
+            }
+        }
     }
 }
 
@@ -136,12 +187,20 @@ pub fn handle(msg: u32, lparam: LPARAM) -> bool {
         show_balloon();
         return true;
     }
+    if msg == WM_DISPLAYCHANGE {
+        // Segue para quem mais cuida dela.
+        renew_icons();
+        return false;
+    }
     let taskbar = TASKBAR_CREATED.load(Ordering::SeqCst);
     if taskbar != 0 && msg == taskbar {
         // O Explorer reiniciou: a bandeja nova não tem o ícone, e o wallpaper perdeu a camada
         // atrás dos ícones (o laço principal prende de novo).
         crate::watch::note_explorer_restart();
-        if SHOWN.swap(false, Ordering::SeqCst) {
+        // O mesmo aviso vem quando a escala da tela muda.
+        SHOWN.store(false, Ordering::SeqCst);
+        renew_icons();
+        if WANTED.load(Ordering::SeqCst) {
             set_visible(true);
         }
         return true;
@@ -180,7 +239,14 @@ fn copy_text(target: &mut [u16], text: &str) {
 /// Ícone pequeno do próprio .exe, no tamanho da bandeja nesta tela, e uma cópia cinza.
 fn load_icons() -> Option<(HICON, HICON)> {
     let exe = std::env::current_exe().ok()?;
-    let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
+    // A bandeja fica no monitor principal, e a escala dele pode mudar com o Kage aberto.
+    let dpi = unsafe {
+        let main = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let (mut x, mut y) = (96u32, 96u32);
+        let _ = GetDpiForMonitor(main, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+        x
+    };
+    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16) as u32;
     let mut small = HICON::default();
     unsafe { SHDefExtractIconW(&HSTRING::from(exe.as_os_str()), 0, 0, None, Some(&mut small), (size << 16) | size) }
         .ok()
@@ -318,7 +384,7 @@ fn show_balloon() {
 fn ask_window(ui: HWND, command: UiCommand) {
     unsafe {
         let message = RegisterWindowMessageW(&HSTRING::from(kage_core::UI_COMMAND_MESSAGE));
-        let _ = PostMessageW(Some(ui), message, WPARAM(command as usize), LPARAM(0));
+        let _ = PostMessageW(Some(ui), message, WPARAM(command.code()), LPARAM(0));
     }
 }
 
@@ -351,6 +417,10 @@ fn show_menu() {
         append(menu, enabled(!config.library.is_empty()), ID_CHANGE, change);
         append(menu, enabled(has_wallpaper), ID_CUSTOMIZE, t("Customizar wallpaper"));
         separator(menu);
+        if let Some(bar) = taskbar_menu(&config.taskbar) {
+            append(menu, MF_POPUP, bar.0 as usize, t("Barra de tarefas"));
+        }
+        separator(menu);
         let (flags, text) = update_item();
         append(menu, flags, ID_UPDATE, &text);
         separator(menu);
@@ -369,8 +439,137 @@ fn show_menu() {
     }
 }
 
+fn checked(on: bool) -> MENU_ITEM_FLAGS {
+    if on { MF_STRING | MF_CHECKED } else { MF_STRING }
+}
+
+/// O submenu da barra: liga e desliga, uma lista por situação e o resto na janela.
+unsafe fn taskbar_menu(bar: &kage_core::Taskbar) -> Option<HMENU> {
+    let menu = unsafe { CreatePopupMenu() }.ok()?;
+    append(menu, checked(bar.enabled), ID_BAR, t("Mudar a barra de tarefas"));
+    let monitors = monitors::enumerate();
+    if monitors.len() > 1 {
+        append(menu, checked(bar.sync), ID_BAR_SYNC, t("Sincronizar os monitores"));
+    }
+    separator(menu);
+    if monitors.len() > 1 && !bar.sync {
+        for monitor in monitors.iter().take(kage_core::MAX_MONITORS) {
+            let Ok(items) = (unsafe { CreatePopupMenu() }) else { continue };
+            unsafe { add_scenes(items, bar.on(&monitor.id), monitor.number) };
+            append(menu, MF_POPUP, items.0 as usize, &tf("Monitor {}", &[&monitor.number]));
+        }
+    } else {
+        let only = monitors.first().map(|m| m.id.as_str()).unwrap_or_default();
+        unsafe { add_scenes(menu, bar.on(only), 0) };
+    }
+    separator(menu);
+    append(menu, if bar.enabled { MF_STRING } else { MF_STRING | MF_GRAYED }, ID_BAR_REDO, t("Refazer a barra"));
+    append(menu, MF_STRING, ID_BAR_OPTIONS, t("Mais opções"));
+    Some(menu)
+}
+
+/// Um submenu para cada situação. `monitor` é o número dele, ou zero quando o menu vale para todos.
+unsafe fn add_scenes(menu: HMENU, bar: &BarScenes, monitor: usize) {
+    let names = [
+        t("Área de trabalho"),
+        t("Janela aberta"),
+        t("Janela maximizada"),
+        t("Menu Iniciar"),
+        t("Pesquisa"),
+        t("Visão de tarefas"),
+        t("Economia de bateria"),
+    ];
+    let has_battery = kage_core::window::has_battery();
+    for (scene, name) in BarScene::ALL.into_iter().zip(names) {
+        if scene == BarScene::BatterySaver && !has_battery {
+            continue;
+        }
+        if let Some(items) = unsafe { scene_menu(bar, scene, monitor) } {
+            append(menu, MF_POPUP, items.0 as usize, name);
+        }
+    }
+}
+
+unsafe fn scene_menu(bar: &BarScenes, scene: BarScene, monitor: usize) -> Option<HMENU> {
+    let menu = unsafe { CreatePopupMenu() }.ok()?;
+    let first = ID_BAR_SCENES + monitor * BAR_MONITOR + scene.index() * BAR_STEP;
+    let look = bar.look(scene);
+    if scene != BarScene::Desktop {
+        append(menu, checked(bar.is_on(scene)), first + BAR_ON, t("Mudar a barra nesta situação"));
+        separator(menu);
+    }
+    let names = [t("Normal"), t("Opaco"), t("Transparente"), t("Desfoque"), t("Acrílico")];
+    for (style, name) in BarStyle::ALL.into_iter().zip(names) {
+        append(menu, checked(bar.is_on(scene) && look.style == style), first + BAR_STYLE + style.index(), name);
+    }
+    separator(menu);
+    let has_color = if look.style == BarStyle::Normal { MF_STRING | MF_GRAYED } else { MF_STRING };
+    append(menu, has_color, first + BAR_COLOR, t("Escolher a cor"));
+    if kage_core::window::windows_build().0 < kage_core::window::WINDOWS_11 {
+        append(menu, checked(look.peek_button), first + BAR_PEEK, t("Exibir o botão Mostrar área de trabalho"));
+    } else {
+        append(menu, checked(look.line), first + BAR_LINE, t("Exibir a linha de cima"));
+    }
+    Some(menu)
+}
+
+fn run_scene_item(scene: BarScene, item: usize, monitor: usize) {
+    if item == BAR_COLOR {
+        open_ui(UiCommand::BarColor(scene, monitor));
+        return;
+    }
+    let monitors = monitors::enumerate();
+    // Zero é o menu que vale para todos; com um monitor só, é ele.
+    let Some(id) = monitors.iter().find(|m| m.number == monitor.max(1)).map(|m| m.id.clone()) else { return };
+    edit_config("Bandeja: aparência da barra de tarefas", |c| {
+        if item >= BAR_STYLE && item < BAR_COLOR {
+            c.taskbar.enabled = true;
+        }
+        let bar = c.taskbar.on_mut(&id);
+        match item {
+            BAR_ON => {
+                if let Some(mode) = bar.mode_mut(scene) {
+                    mode.enabled = !mode.enabled;
+                }
+            }
+            BAR_PEEK => {
+                let look = bar.look_mut(scene);
+                look.peek_button = !look.peek_button;
+            }
+            BAR_LINE => {
+                let look = bar.look_mut(scene);
+                look.line = !look.line;
+            }
+            style => {
+                // Escolher um estilo já liga: é o que se espera de quem clicou nele.
+                bar.look_mut(scene).style = BarStyle::from_index(style - BAR_STYLE);
+                if let Some(mode) = bar.mode_mut(scene) {
+                    mode.enabled = true;
+                }
+            }
+        }
+        true
+    });
+}
+
 fn run(command: usize) {
     match command {
+        ID_BAR => edit_config("Bandeja: barra de tarefas", |c| {
+            c.taskbar.enabled = !c.taskbar.enabled;
+            true
+        }),
+        ID_BAR_SYNC => edit_config("Bandeja: monitores da barra de tarefas", |c| {
+            c.taskbar.sync = !c.taskbar.sync;
+            true
+        }),
+        ID_BAR_OPTIONS => open_ui(UiCommand::Taskbar),
+        ID_BAR_REDO => crate::taskbar::start_over(),
+        id if id >= ID_BAR_SCENES => {
+            let (monitor, item) = ((id - ID_BAR_SCENES) / BAR_MONITOR, (id - ID_BAR_SCENES) % BAR_MONITOR);
+            if let Some(scene) = BarScene::from_index(item / BAR_STEP) {
+                run_scene_item(scene, item % BAR_STEP, monitor);
+            }
+        }
         ID_OPEN => open_ui(UiCommand::Show),
         ID_CLOSE_ALL => edit_config("Bandeja: wallpapers fechados", |c| {
             c.clear_wallpapers();
@@ -466,7 +665,7 @@ pub fn open_ui(command: UiCommand) {
     let exe = std::env::current_exe().unwrap_or_default().with_file_name("kage.exe");
     let mut process = std::process::Command::new(&exe);
     if command != UiCommand::Show {
-        process.args(["--abrir", command.arg()]);
+        process.args(["--abrir", &command.arg()]);
     }
     if let Err(e) = process.spawn() {
         log(&format!("Bandeja: não abriu a janela ({}): {e}", exe.display()));

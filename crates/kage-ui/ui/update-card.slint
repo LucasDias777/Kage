@@ -1,7 +1,7 @@
 // Cartão de atualização, no canto da janela: avisa que saiu versão nova, mostra a instalação andar
 // e, na volta, conta que o Kage atualizou.
 
-import { Theme } from "theme.slint";
+import { Theme, Drawn } from "theme.slint";
 import { IconButton, Icon, PrimaryButton, SecondaryButton } from "controls.slint";
 
 export component UpdateCard inherits Rectangle {
@@ -51,7 +51,7 @@ export component UpdateCard inherits Rectangle {
                 Image {
                     width: 36px;
                     height: 36px;
-                    source: @image-url("../../../assets/brand/kage-notification.png");
+                    source: Drawn.symbol;
                     image-fit: contain;
                 }
                 // Selo do resultado, no canto do símbolo.
