@@ -16,15 +16,15 @@
 <br/>
 
 <p>
-  <img alt="Windows 10 e 11" src="https://img.shields.io/badge/Windows-10_|_11-0078D4?style=for-the-badge" />
+  <img alt="Windows 10 e 11" src="https://img.shields.io/badge/Windows-10_|_11-0078D4?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTEgMWgxMC40djEwLjRIMXpNMTIuNiAxSDIzdjEwLjRIMTIuNnpNMSAxMi42aDEwLjRWMjNIMXpNMTIuNiAxMi42SDIzVjIzSDEyLjZ6Ii8%2BPC9zdmc%2B" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-CE422B?style=for-the-badge&logo=rust&logoColor=white" />
-  <img alt="Versão 0.8.1" src="https://img.shields.io/badge/Vers%C3%A3o-0.8.1-00c46a?style=for-the-badge" />
-  <img alt="Feito com Slint" src="https://img.shields.io/badge/Feito_com-Slint-2379F4?style=for-the-badge" />
+  <img alt="Versão 0.8.1" src="https://img.shields.io/badge/Vers%C3%A3o-0.8.1-00c46a?style=for-the-badge&logo=data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAYFBMVEUcGBQGCQoODAunop3p4ttfXVugNw8pKCZiJA1jY2PCvbhdKhXGwr3%2FHwD%2F%2F%2F%2BHg3%2BqqqrBPw%2BCf3u9QRM7QEH%2BUBAAAAD9%2BfIGCAj5ThAQEhPQRBDX0ssAAwUwFwyKLgzo%2BzdqAAAAIHRSTlMioFz%2B%2Fv7%2B%2Fv4K%2Fgz%2BAwT%2FA%2F3%2F%2F%2F%2F%2BAP75%2Fv7%2B%2FtL%2F%2Frr4K7cAAAEXSURBVHjazZTbkoMgEAUHECHZZO%2BJBxT9%2F7%2FMACYiuO87L1rVzbGAGel%2BVBRrfW3gO0kBGA9BBwLDAKNV100ashJOcamPdEilQyk8l07Dq9RLOEXo9fd52JUKn0kgCWy5RZ1zAgnoy3BUKsS98np1ADulDfwMSIJu6KS0B2zv3DiD6oALL4WxPzcud%2BtZ6KpgzMuYqGNhBPlpoyn4SVNCIXzkz260EjTsuIOVoNDXdC%2F8zg3dCZ1fbi3%2FJ0I86j%2BFuC27XlYr5E0v3NowE18Dn5Or6djPzLlhvOEr3ISVLtwtQuaelJLEKiTqvmyi5eAkIdOeaRDy7V6O3lXYHF%2FRIsFzB2ZK1%2F0wrk8eOo8g21mmcuKP%2FgQPqxlPpO61ZSYAAAAASUVORK5CYII%3D" />
+  <img alt="Feito com Slint" src="https://img.shields.io/badge/Feito_com-Slint-2379F4?style=for-the-badge&logo=slint&logoColor=white" />
 </p>
 
 <br/>
 
-<a href="https://github.com/LucasDias777/Kage/releases/latest/download/Kage.zip"><img alt="Baixar o Kage" src="https://img.shields.io/badge/BAIXAR_O_KAGE-0078D4?style=for-the-badge&logo=windows&logoColor=white" width="210" /></a>
+<a href="https://github.com/LucasDias777/Kage/releases/latest/download/Kage.zip"><img alt="Baixar o Kage" src="https://img.shields.io/badge/BAIXAR_O_KAGE-0078D4?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTEgMWgxMC40djEwLjRIMXpNMTIuNiAxSDIzdjEwLjRIMTIuNnpNMSAxMi42aDEwLjRWMjNIMXpNMTIuNiAxMi42SDIzVjIzSDEyLjZ6Ii8%2BPC9zdmc%2B" width="210" /></a>
 
 <br/><br/>
 
@@ -68,27 +68,20 @@
 | Recurso | Como funciona |
 |---|---|
 | **Vídeo, imagem e GIF** | MP4, MKV, WebM, MOV, PNG, JPG, WebP, BMP e GIF atrás dos ícones da área de trabalho. Arraste para a janela, escolha arquivos ou uma pasta inteira |
-| **Biblioteca que guarda e devolve** | O arquivo adicionado sai da pasta onde estava e vai para a do Kage. **Remover da biblioteca** devolve o arquivo à pasta de origem; **Mover para a Lixeira** manda para a Lixeira do Windows |
-| **Vários monitores** | Um wallpaper diferente em cada tela, o mesmo em todas ou um só atravessando as telas, escolhido num mapa com a proporção e a resolução de cada monitor e a prévia de como vai ficar |
-| **Carrossel** | Os wallpapers trocam sozinhos no tempo que você escolher, de 1 minuto a 1 dia, em sequência ou em ordem aleatória, com vídeo, imagem e GIF. Passa por toda a biblioteca ou só pelos que você marcar. Um some enquanto o outro aparece, e com jogo ou janela cobrindo a tela a troca espera |
-| **Ajuste por wallpaper** | Velocidade, brilho, contraste e saturação, e o encaixe na tela: preencher, ajustar ou esticar |
-| **Pausa inteligente** | Para quando um jogo ou app está em tela cheia, quando outra janela está em foco (se você quiser), na bateria, na economia de bateria e na área de trabalho remota. Regras por app, por tela ou em todas as telas |
-| **Memória devolvida** | Pausado por alguns minutos, o motor solta o decodificador e a memória de vídeo, e volta do ponto onde parou. Se preferir, ao desbloquear o computador o vídeo volta para o começo |
-| **Som dos wallpapers** | Um volume para todos, em Configurações › Geral. Começa mudo, e com um vídeo em cada monitor só o do principal tem som |
-| **Protetor de tela** | Depois do tempo que você escolher sem mexer no computador, o wallpaper cobre todos os monitores, com a tela escurecendo aos poucos. Qualquer tecla, clique ou movimento do mouse tira, e dá para o Windows pedir a senha na volta. Não entra com vídeo, jogo ou apresentação na tela |
-| **Páginas da web e YouTube** | Cole o endereço de uma página ou de um vídeo do YouTube em **Adicionar** e ele vira wallpaper, com foto, nome, volume, brilho e carrossel como os outros. Um navegador só para todas as telas, que existe apenas com uma página em uso, para quando um jogo cobre a tela e não deixa a página abrir janela, baixar arquivo nem usar câmera ou microfone. Precisa de internet e do WebView2, que já vem no Windows 11 e na maioria dos Windows 10. É só para ver: cliques não vão para a página |
-| **Imagem da área de trabalho** | Um quadro do wallpaper vira o papel de parede do Windows, que é o que aparece com o Kage fechado. Desligar a opção devolve o que você tinha |
-| **Skins do Rainmeter** | Arraste o pacote `.rmskin`, um `.zip` ou a pasta: o Kage mostra as skins que vêm dentro, avisa as que não funcionam por completo e instala só as que você marcar |
-| **Skins na área de trabalho** | Relógio, data, CPU, memória, disco, rede, player de música e mais, cada skin numa janela própria: arrastar, travar, transparência, camadas (sempre visível, normal, no desktop), clicar através, sumir ao passar o mouse e escolha de monitor. **Visualização da skin**, no menu do card, mostra ela funcionando antes de ligar |
-| **30 skins do Kage** | Já vêm com ele, desenhadas para ele: relógios, calendário, fusos, contagem, cronômetro, foco, sistema, processador, placa de vídeo, memória, discos, rede, latência, bateria, Lixeira, música, ondas do som, volume, clima, Lua, notas, tarefas, atalhos, busca e energia. Cada uma tem tamanho, posição e as próprias opções na janela |
-| **Barra de tarefas** | Transparente, desfocada, acrílica ou de uma cor, com uma aparência para cada situação: área de trabalho, janela aberta, janela maximizada, menu Iniciar, pesquisa, Visão de tarefas e economia de bateria. Aceita regras por programa |
-| **Três idiomas** | Português, inglês e espanhol, em Configurações › Geral. A troca vale na hora para a janela, a bandeja, os avisos e as skins do Kage |
-| **Tocando agora** | A skin do player mostra a música que está tocando no Windows (Spotify, navegador, qualquer app com os controles de mídia do sistema), com tocar, pausar, avançar, voltar e barra de tempo clicável |
-| **Janela leve** | Biblioteca, skins e configurações numa janela própria, com barra de título do Kage, tema claro e escuro e fundo personalizado. Fechada, não gasta nada: quem fica rodando é só o motor |
-| **Ícone na bandeja** | Dois cliques abrem a janela. O clique direito traz Abrir o Kage, Fechar todos os wallpapers, Pausar wallpapers (o ícone fica cinza), Alterar wallpaper (sorteia outro da biblioteca; com o carrossel ligado, passa para o próximo), Customizar wallpaper, Barra de tarefas (liga, desliga e troca o estilo e a cor de cada situação), o estado da atualização, Relatar um problema e Sair. Dá para esconder o ícone em Configurações › Geral |
-| **Inicia com o Windows** | Uma chave em Configurações › Geral; o motor abre sozinho com o seu usuário, sem permissão de administrador |
-| **Atualização pelo app** | Procura versão nova nas Releases deste repositório e avisa num cartão na janela ou, com ela fechada, pela notificação do Windows. **Instalar agora** baixa, confere, troca os arquivos e o Kage volta sozinho na versão nova |
-| **Novidades** | Depois de cada atualização, um cartão conta que deu certo e leva à tela com o que entrou na versão |
+| **Páginas da web e YouTube** | Cole o endereço em **Adicionar** e a página vira wallpaper, com volume, brilho e carrossel como os outros. É só para ver, precisa de internet e do WebView2, e para quando um jogo cobre a tela |
+| **Biblioteca que guarda e devolve** | O arquivo adicionado vai para a pasta do Kage. **Remover da biblioteca** devolve à pasta de origem; **Mover para a Lixeira** manda para a Lixeira do Windows |
+| **Vários monitores** | Um wallpaper em cada tela, o mesmo em todas ou um só atravessando as telas, escolhido num mapa dos monitores |
+| **Carrossel** | Os wallpapers trocam sozinhos, de 1 minuto a 1 dia, em sequência ou sorteados, com a biblioteca toda ou só os que você marcar |
+| **Ajuste por wallpaper** | Velocidade, brilho, contraste, saturação e encaixe na tela, e um volume geral para o som, que começa mudo |
+| **Pausa inteligente** | Para com jogo ou app em tela cheia, na bateria e na área de trabalho remota, com regras por app e por tela. Depois de alguns minutos, solta também a memória de vídeo |
+| **Protetor de tela** | Depois do tempo que você escolher, o wallpaper cobre todos os monitores. Dá para o Windows pedir a senha na volta |
+| **Imagem da área de trabalho** | Um quadro do wallpaper vira o papel de parede do Windows, que é o que aparece com o Kage fechado. Desligar devolve o que você tinha |
+| **Skins** | 30 do Kage e as do Rainmeter, cada uma numa janela própria: arrastar, travar, transparência, camadas e clicar através. Veja em [Skins](#skins) |
+| **Barra de tarefas** | Transparente, desfocada, acrílica ou de uma cor, com uma aparência para cada situação. Veja em [Barra de tarefas](#barra-de-tarefas) |
+| **Tocando agora** | A skin do player mostra a música que toca no Windows (Spotify, navegador e outros), com os controles e a barra de tempo |
+| **Ícone na bandeja** | Abre a janela, pausa, sorteia outro wallpaper, muda a barra de tarefas e mostra se há versão nova |
+| **Três idiomas** | Português, inglês e espanhol, em Configurações › Geral, trocados na hora |
+| **Inicia com o Windows e se atualiza** | O motor abre sozinho, sem administrador, e avisa quando sai versão nova |
 
 <table>
   <tr>
@@ -117,22 +110,21 @@
 
 ## Skins
 
-O Kage lê skins no formato `.ini` usado pelo Rainmeter e desenha tudo sozinho, com Direct2D e DirectWrite: não precisa de outro programa instalado. Para adicionar, arraste o pacote (`.rmskin`, `.zip` ou a pasta) para a janela do Kage, ou use o **+** na aba **Skins**. Cada pacote fica numa pasta dentro de `Documentos\Rainmeter\Skins` (ou na pasta configurada no `Rainmeter.ini`, se existir). Se um arquivo de lá for diferente do que está chegando, o antigo vai para `@Backup` antes.
+O Kage lê skins no formato `.ini` do Rainmeter e desenha tudo sozinho, sem outro programa instalado. Arraste o pacote (`.rmskin`, `.zip` ou a pasta) para a janela, ou use o **+** na aba **Skins**: ele mostra as skins que vêm dentro, avisa as que não funcionam por completo e instala só as que você marcar.
 
 | Já funciona | Ainda não |
 |---|---|
-| Variáveis, `@include`, fórmulas, `MeterStyle`, variáveis de seção (`[Medida]`, `[Medida:%]`) | Scripts Lua (`Measure=Script`) |
-| Medidas de tempo, cálculo, texto (`String`), CPU, memória, disco e rede, com `Substitute` e `RegExpSubstitute` | `WebParser` |
-| Medidores de texto, imagem, forma, barra, linha e histograma, e a imagem de fundo da skin | Plugins em DLL de terceiros |
-| O que alguns plugins fazem, pelo próprio Kage: `InputText`, `RecycleManager`, `PowerPlugin`, `Win7AudioPlugin`, `PingPlugin` e parte do `SysInfo` | |
-| Plugins de "tocando agora" (`NowPlaying` e `WebNowPlaying`), lidos dos controles de mídia do Windows | Os plugins, layouts e programas que vêm dentro de um pacote `.rmskin`: só as skins são instaladas |
-| Cliques, duplo clique, rodinha e as ações `SetVariable`, `SetOption`, `Show/Hide/ToggleMeter`, `CommandMeasure`, `WriteKeyValue` (o valor fica na configuração do Kage), `Toggle/Activate/DeactivateConfig`, `Refresh` e abrir programas | |
+| Variáveis, `@include`, fórmulas, `MeterStyle` e variáveis de seção | Scripts Lua (`Measure=Script`) |
+| Medidas de tempo, cálculo, texto, CPU, memória, disco e rede | `WebParser` |
+| Medidores de texto, imagem, forma, barra, linha e histograma | Plugins em DLL de terceiros |
+| `InputText`, `RecycleManager`, `PowerPlugin`, `Win7AudioPlugin`, `PingPlugin`, `NowPlaying`, `WebNowPlaying` e parte do `SysInfo`, feitos pelo próprio Kage | Plugins, layouts e programas que vêm dentro de um `.rmskin` |
+| Cliques, rodinha e as ações mais usadas, como `SetVariable`, `ToggleMeter`, `ToggleConfig` e abrir programas | |
 
-Para proteger o desempenho, ficam ligadas **até 5 skins ao mesmo tempo**, somando todas as telas. Os arquivos das skins nunca são reescritos pelo Kage: posição, transparência e as outras opções ficam na configuração do próprio Kage.
+Ficam ligadas **até 5 skins ao mesmo tempo**, para proteger o desempenho. Os arquivos delas, em `Documentos\Rainmeter\Skins`, nunca são reescritos: posição e opções ficam na configuração do Kage.
 
 ### As skins do Kage
 
-São 30, todas desenhadas para o Kage, com os mesmos cantos cortados e a mesma linha em degrau. O Kage instala as skins em `Kage`, dentro da pasta de skins, e na aba **Skins** elas ficam separadas por assunto:
+São 30, desenhadas para ele, com os mesmos cantos cortados e separadas por assunto na aba **Skins**:
 
 | Assunto | Skins |
 |---|---|
@@ -141,13 +133,10 @@ São 30, todas desenhadas para o Kage, com os mesmos cantos cortados e a mesma l
 | **Música e som** | Tocando Agora, Ondas, Volume |
 | **Dia a dia** | Clima, Lua, Notas, Tarefas, Atalhos, Busca, Energia |
 
-- **Opções na janela:** em **Configurar a skin** ficam o tamanho (50% a 250%) e o que cada uma deixa escolher: a cidade do clima, as cidades dos fusos, a data da contagem, os minutos do foco.
-- **Mudar as cores de todas:** edite `Kage\@Resources\Estilo.inc`. Uma versão nova do Kage só troca os arquivos que você não mexeu, e uma skin apagada da pasta não volta.
-- **Clima:** os dados são do [Open-Meteo](https://open-meteo.com). Só o nome da cidade que você escreve sai do computador; sem cidade, nada é pedido à internet.
+- **Opções:** em **Configurar a skin** ficam o tamanho (50% a 250%) e o que cada uma deixa escolher, como a cidade do clima ou os minutos do foco. As cores de todas mudam em `Kage\@Resources\Estilo.inc`.
+- **Clima:** os dados são do [Open-Meteo](https://open-meteo.com). Só o nome da cidade que você escreve sai do computador.
 - **Ondas:** ouve o que sai para o alto-falante, nunca o microfone, e não grava nada.
-- **Energia:** o primeiro clique só arma o botão; é preciso um segundo para reiniciar ou desligar.
-
-Os títulos e os números usam a **Kage Display**, uma fonte desenhada para o Kage e gerada por `tools/fonte/gerar_fonte.py`. Os textos usam a **Quicksand**.
+- **Energia:** é preciso um segundo clique para reiniciar ou desligar.
 
 ## Barra de tarefas
 
@@ -161,16 +150,12 @@ A aba **Barra de tarefas** muda a aparência da barra do Windows. Nasce desligad
 | **Desfoque** | O que está atrás aparece desfocado |
 | **Acrílico** | Desfoque com textura, como nos menus do Windows |
 
-- **Uma aparência por situação.** Cada situação tem estilo, cor e opacidade. No Windows 10, também o botão Mostrar área de trabalho, à vista ou escondido; no Windows 11, a linha fina de cima e a força do desfoque. Quando mais de uma vale, a ordem é: economia de bateria, Visão de tarefas, menu Iniciar, pesquisa, janela maximizada, janela aberta e, por fim, a área de trabalho. Situação desligada passa a vez para a seguinte.
-- **Um ou vários monitores.** Com **Sincronizar os monitores** ligado, as barras ficam sempre iguais e mudam juntas: abrir o Iniciar ou maximizar uma janela num monitor muda todas. Desligado, cada monitor tem a própria aparência, em cada situação, e segue só as janelas dele; **Usar em todos** leva a de um para os outros, e ligar a sincronia vale com a do monitor que está na tela.
-- **Regras por programa.** Em janela aberta e maximizada, um programa pode ter a própria aparência, reconhecido pelo arquivo, pelo título ou pela classe da janela. Na maximizada, dá para escolher outra para quando ele não está em foco. Em **Janelas ignoradas** ficam as que não devem contar.
-- **Cor na hora.** O seletor tem quadro, cores prontas, tons, a cor de destaque do Windows, RGB, HSV e código (`#RRGGBB`, ou `#RRGGBBAA` com a opacidade). A barra acompanha enquanto você escolhe; **Cancelar** volta ao que estava.
-- **Pela bandeja também.** O menu do ícone do Kage tem uma lista para cada situação, com os estilos, a cor e o resto, e a sincronia dos monitores.
-- **Junto com o Windows.** Com **Iniciar com o Windows** ligado (em Configurações, ou em **Avançado** nesta aba), a barra já entra com a sua aparência.
-- **Ctrl+Alt+Shift+F1** refaz a barra do zero, se algum programa a deixar estranha.
-- **À parte e de fora.** É um processo próprio (`kage-engine.exe --taskbar`), que o motor abre e fecha. No Windows 10, tudo é feito de fora do Explorer. No Windows 11 a barra só muda por dentro: uma peça do Kage (uma DLL assinada, gravada em `%APPDATA%\Kage\windows-11`) entra no Explorer quando você liga a barra. Desligado, encerrado ou se algo der errado, a barra volta ao normal do Windows. Se o Explorer cair duas vezes seguidas, o Kage para de mexer nela e avisa na aba.
-- **Só um por vez.** Outro programa que também muda a barra disputa com o Kage; a aba avisa e oferece fechar o outro.
-- **Windows 11 em teste.** A barra dele é outra e muda a cada versão: algum estilo pode não aparecer. O desfoque e o acrílico pedem os **Efeitos de transparência** ligados no Windows.
+- **Uma aparência por situação:** área de trabalho, janela aberta, janela maximizada, menu Iniciar, pesquisa, Visão de tarefas e economia de bateria, cada uma com estilo, cor e opacidade.
+- **Um ou vários monitores:** as barras mudam juntas ou cada monitor tem a própria aparência.
+- **Regras por programa:** um programa pode ter a aparência dele ou ser ignorado.
+- **Pela bandeja também:** o menu do ícone troca o estilo e a cor de cada situação.
+- **Ctrl+Alt+Shift+F1** refaz a barra do zero, se algum programa a deixar estranha. Outro programa que também muda a barra disputa com o Kage; a aba avisa e oferece fechar o outro.
+- **Windows 11 em teste.** Lá a barra só muda por dentro: uma DLL assinada do Kage, gravada em `%APPDATA%\Kage\windows-11`, entra no Explorer quando você liga a barra, e algum estilo pode não aparecer. No Windows 10, tudo é feito de fora. Desligada a chave, ou se algo der errado, a barra volta ao normal do Windows.
 
 ## Leveza
 
@@ -265,13 +250,13 @@ Os dois arquivos, `kage.exe` (a janela) e `kage-engine.exe` (o motor), ficam sem
 
 ## Atualização
 
-O Kage procura versão nova nas [Releases](https://github.com/LucasDias777/Kage/releases) deste repositório, que é público: não precisa de login nem de conta no GitHub. O motor procura logo depois de ligar e a cada 12 horas; a janela, ao abrir. Com a janela à vista, o aviso é um cartão no canto dela, com o que muda; com ela fechada, é uma notificação do Windows. Os dois têm **Instalar agora** e **Depois**, que deixa o aviso para daqui a 3 dias. Também dá para procurar a qualquer hora em **Mais opções** (os três pontinhos) › **Atualizações**, ou pelo item de atualização do menu da bandeja.
+O Kage procura versão nova nas [Releases](https://github.com/LucasDias777/Kage/releases) deste repositório ao ligar e a cada 12 horas, sem login, e avisa num cartão da janela ou numa notificação do Windows. Para procurar na hora: **Mais opções** (os três pontinhos) › **Atualizações**.
 
 <div align="center">
   <img src="docs/imagens/atualizacoes.webp" alt="Tela de atualizações" width="560" />
 </div>
 
-Quando há versão nova, aparece um pontinho azul nos três pontinhos e a tela de Atualizações mostra o que muda. Instalar baixa o `kage.exe` e o `kage-engine.exe` novos, confere o tamanho e o SHA-256 que o GitHub publica, troca os da pasta e confere se a versão nova abre no seu PC. Depois o motor reabre e a janela fecha e volta sozinha, no mesmo lugar, com um cartão que confirma a atualização. Wallpapers, skins e configurações ficam. Se algo falhar, o Kage diz o motivo e continua na versão de antes.
+**Instalar agora** baixa os arquivos, confere o tamanho e o SHA-256 que o GitHub publica, troca e reabre na versão nova. Wallpapers, skins e configurações ficam. Se algo falhar, o Kage diz o motivo e continua na versão de antes.
 
 Baixar o `Kage.zip` de novo e extrair por cima (com o Kage fechado) também atualiza.
 
