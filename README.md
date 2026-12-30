@@ -18,7 +18,7 @@
 <p>
   <img alt="Windows 10 e 11" src="https://img.shields.io/badge/Windows-10_|_11-0078D4?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTEgMWgxMC40djEwLjRIMXpNMTIuNiAxSDIzdjEwLjRIMTIuNnpNMSAxMi42aDEwLjRWMjNIMXpNMTIuNiAxMi42SDIzVjIzSDEyLjZ6Ii8%2BPC9zdmc%2B" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-CE422B?style=for-the-badge&logo=rust&logoColor=white" />
-  <img alt="Versão 0.8.1" src="https://img.shields.io/badge/Vers%C3%A3o-0.8.1-00c46a?style=for-the-badge&logo=data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAYFBMVEUcGBQGCQoODAunop3p4ttfXVugNw8pKCZiJA1jY2PCvbhdKhXGwr3%2FHwD%2F%2F%2F%2BHg3%2BqqqrBPw%2BCf3u9QRM7QEH%2BUBAAAAD9%2BfIGCAj5ThAQEhPQRBDX0ssAAwUwFwyKLgzo%2BzdqAAAAIHRSTlMioFz%2B%2Fv7%2B%2Fv4K%2Fgz%2BAwT%2FA%2F3%2F%2F%2F%2F%2BAP75%2Fv7%2B%2FtL%2F%2Frr4K7cAAAEXSURBVHjazZTbkoMgEAUHECHZZO%2BJBxT9%2F7%2FMACYiuO87L1rVzbGAGel%2BVBRrfW3gO0kBGA9BBwLDAKNV100ashJOcamPdEilQyk8l07Dq9RLOEXo9fd52JUKn0kgCWy5RZ1zAgnoy3BUKsS98np1ADulDfwMSIJu6KS0B2zv3DiD6oALL4WxPzcud%2BtZ6KpgzMuYqGNhBPlpoyn4SVNCIXzkz260EjTsuIOVoNDXdC%2F8zg3dCZ1fbi3%2FJ0I86j%2BFuC27XlYr5E0v3NowE18Dn5Or6djPzLlhvOEr3ISVLtwtQuaelJLEKiTqvmyi5eAkIdOeaRDy7V6O3lXYHF%2FRIsFzB2ZK1%2F0wrk8eOo8g21mmcuKP%2FgQPqxlPpO61ZSYAAAAASUVORK5CYII%3D" />
+  <img alt="Versão 0.9.0" src="https://img.shields.io/badge/Vers%C3%A3o-0.9.0-00c46a?style=for-the-badge&logo=data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAYFBMVEUcGBQGCQoODAunop3p4ttfXVugNw8pKCZiJA1jY2PCvbhdKhXGwr3%2FHwD%2F%2F%2F%2BHg3%2BqqqrBPw%2BCf3u9QRM7QEH%2BUBAAAAD9%2BfIGCAj5ThAQEhPQRBDX0ssAAwUwFwyKLgzo%2BzdqAAAAIHRSTlMioFz%2B%2Fv7%2B%2Fv4K%2Fgz%2BAwT%2FA%2F3%2F%2F%2F%2F%2BAP75%2Fv7%2B%2FtL%2F%2Frr4K7cAAAEXSURBVHjazZTbkoMgEAUHECHZZO%2BJBxT9%2F7%2FMACYiuO87L1rVzbGAGel%2BVBRrfW3gO0kBGA9BBwLDAKNV100ashJOcamPdEilQyk8l07Dq9RLOEXo9fd52JUKn0kgCWy5RZ1zAgnoy3BUKsS98np1ADulDfwMSIJu6KS0B2zv3DiD6oALL4WxPzcud%2BtZ6KpgzMuYqGNhBPlpoyn4SVNCIXzkz260EjTsuIOVoNDXdC%2F8zg3dCZ1fbi3%2FJ0I86j%2BFuC27XlYr5E0v3NowE18Dn5Or6djPzLlhvOEr3ISVLtwtQuaelJLEKiTqvmyi5eAkIdOeaRDy7V6O3lXYHF%2FRIsFzB2ZK1%2F0wrk8eOo8g21mmcuKP%2FgQPqxlPpO61ZSYAAAAASUVORK5CYII%3D" />
   <img alt="Feito com Slint" src="https://img.shields.io/badge/Feito_com-Slint-2379F4?style=for-the-badge&logo=slint&logoColor=white" />
 </p>
 
@@ -68,7 +68,7 @@
 | **Páginas da web e YouTube** | Cole o endereço em **Adicionar** e a página vira wallpaper. É só para ver, sem cliques, e precisa de internet |
 | **Biblioteca** | Guarda os arquivos adicionados. **Remover** devolve cada um à pasta de origem |
 | **Vários monitores** | Um wallpaper em cada tela, o mesmo em todas ou um só atravessando as telas |
-| **Carrossel** | Troca de wallpaper sozinho, de 1 minuto a 1 dia, em sequência ou sorteado |
+| **Carrossel** | Troca de wallpaper sozinho, de 1 minuto a 1 dia, em sequência ou sorteado, com um exemplo de cada modo funcionando na tela |
 | **Ajustes** | Velocidade, brilho, contraste, saturação e encaixe por wallpaper, e um volume para todos |
 | **Pausa inteligente** | Para com jogo ou app em tela cheia, na bateria e na área de trabalho remota, com regras por app e por tela |
 | **Protetor de tela** | O wallpaper cobre os monitores depois do tempo que você escolher, com senha na volta, se quiser |
@@ -94,6 +94,12 @@
   <tr>
     <td align="center"><sub>Regras de pausa e liberação de memória</sub></td>
     <td align="center"><sub>Novidades da versão instalada</sub></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/imagens/carrossel.webp" alt="Carrossel com os dois modos funcionando" width="400" /></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><sub>Carrossel, com a ordem em sequência e a aleatória lado a lado</sub></td>
   </tr>
 </table>
 

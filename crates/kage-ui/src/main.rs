@@ -124,9 +124,18 @@ const HOVERS: [SkinHover; 4] = [SkinHover::None, SkinHover::Hide, SkinHover::Fad
 /// Altura do centro de uma skin recém-ligada, em percentual da altura da tela. Vale igual para o
 /// Relógio que já vem ligado e para a skin ligada pela aba Skins.
 const NEW_SKIN_HEIGHT: f32 = 35.0;
-/// Os diálogos Sobre o Kage e Carrossel (`dialog` no app.slint).
+/// Os diálogos Sobre o Kage, Atualizações, Novidades e Carrossel (`dialog` no app.slint).
 const ABOUT_DIALOG: i32 = 9;
+const UPDATE_DIALOG: i32 = 10;
+const NEWS_DIALOG: i32 = 11;
 const CAROUSEL_DIALOG: i32 = 13;
+/// Situação da atualização (`update-state` no app.slint).
+const NOT_SEARCHED: i32 = 0;
+const SEARCHING: i32 = 1;
+const UP_TO_DATE: i32 = 2;
+const FOUND: i32 = 3;
+const INSTALLING: i32 = 4;
+const FAILED: i32 = 5;
 /// Nenhuma cor da barra de tarefas aberta no seletor.
 const NOT_PICKING: i32 = -2;
 /// Quanto esperar os cards pararem de mudar de tamanho para refazer as fotos.
@@ -187,7 +196,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let (weak, state) = (ui.as_weak(), state.clone());
         first_check.start(TimerMode::SingleShot, Duration::from_secs(4), move || {
             // Um pedido da notificação ou da bandeja pode já ter procurado.
-            if let Some(ui) = weak.upgrade().filter(|ui| ui.get_update_state() == 0) {
+            if let Some(ui) = weak.upgrade().filter(|ui| ui.get_update_state() == NOT_SEARCHED) {
                 start_update_check(&ui, &state, false);
             }
         });
@@ -623,6 +632,7 @@ fn use_theme(ui: &App, dark: bool) {
     if ui.get_dark() != dark {
         ui.set_dark(dark);
         draw_brand(ui, None);
+        redraw_banner(ui);
     }
 }
 
@@ -655,7 +665,7 @@ fn draw_brand(ui: &App, new_scale: Option<f32>) {
     if missing(1, ui.get_dialog() == ABOUT_DIALOG) {
         drawn.set_big_logo(pictures::reduced(logo, ABOUT, scale));
     }
-    if missing(2, ui.get_update_card() != 0) {
+    if missing(2, ui.get_update_card()) {
         drawn.set_symbol(pictures::reduced(symbol, CARD, scale));
     }
     DONE.set(done);
@@ -669,6 +679,46 @@ fn use_scale(ui: &App, scale: f32) {
     drawn.set_options(pictures::icon(include_str!("../ui/icons/sliders-vertical.svg"), 17.0, scale));
     drawn.set_star(pictures::icon(include_str!("../ui/icons/star.svg"), 16.0, scale));
     draw_brand(ui, Some(scale));
+    redraw_banner(ui);
+}
+
+/// Tamanho da faixa da tela da atualização, em pontos (o mesmo de update-screen.slint).
+const BANNER: (f32, f32) = (598.0, 230.0);
+
+/// A faixa da tela da atualização: o wallpaper em uso ou, sem ele, a arte da marca. Fechada a tela, as imagens
+/// não ficam na memória.
+fn draw_banner(ui: &App, s: &State) {
+    let drawn = ui.global::<Drawn>();
+    if ui.get_dialog() != UPDATE_DIALOG {
+        if drawn.get_banner().size().width > 0 {
+            drawn.set_banner(Image::default());
+            drawn.set_banner_off(Image::default());
+        }
+        return;
+    }
+    let used = used_ids(s).into_iter().next();
+    // O quadro grande, o mesmo da prévia da barra de tarefas; enquanto ele não fica pronto, a miniatura.
+    let photos = used.into_iter().flat_map(|id| [bar::picture_path(&id), thumbnail_file(&id)]);
+    let ground = ui.global::<Theme>().get_dialog();
+    let art = include_bytes!("../../../assets/brand/kage-atualizacao.webp");
+    if let Some((on, off)) = pictures::banner(photos, art, BANNER, [ground.red(), ground.green(), ground.blue()]) {
+        drawn.set_banner(on);
+        drawn.set_banner_off(off);
+    }
+}
+
+/// Mudou o tema, a escala ou a foto: a faixa que está na tela é refeita.
+fn redraw_banner(ui: &App) {
+    if ui.get_dialog() == UPDATE_DIALOG {
+        ui.invoke_banner_shown();
+    }
+}
+
+/// O quadro grande do wallpaper em uso, para a faixa sair nítida.
+fn spawn_banner(ui: &App, s: &State) {
+    if let Some(id) = used_ids(s).into_iter().next() {
+        spawn_large_picture(ui, s, &id);
+    }
 }
 
 /// Fim do nome das prévias de agora. O `-d` separa das antigas (fundo pintado, desenho fora do meio,
@@ -911,6 +961,9 @@ fn refresh(ui: &App, s: &State) {
     refresh_skins(ui, s);
     refresh_open_skin(ui, s);
     refresh_bar(ui, s);
+    if ui.get_dialog() == UPDATE_DIALOG {
+        draw_banner(ui, s);
+    }
 
     // Geral e sistema
     let general = &s.config.general;
@@ -1151,7 +1204,34 @@ fn refresh_carousel(ui: &App, s: &State) {
             (thumbnail_file(&w.id), item)
         });
         pictures::show(&ui.get_carousel_items(), Frame::Pick, list, |list| ui.set_carousel_items(list));
+        show_carousel_examples(ui, cfg);
     }
+}
+
+/// Os exemplos dos dois modos, com os primeiros wallpapers do carrossel que já têm foto. Sem dois deles, vão
+/// cartões coloridos no lugar (um caminho que não existe).
+fn show_carousel_examples(ui: &App, cfg: &Config) {
+    let with_photo = |list: Vec<&Wallpaper>| list.into_iter().filter_map(|w| thumbnail_path(&w.id)).take(carousel::EXAMPLE).collect::<Vec<_>>();
+    let mut photos = with_photo(cfg.carousel_pool());
+    if photos.len() < 3 {
+        photos = with_photo(cfg.library.iter().collect());
+    }
+    if photos.len() < 2 {
+        photos = (0..carousel::EXAMPLE).map(|i| PathBuf::from(format!("exemplo-{i}"))).collect();
+    }
+    let rows = || photos.iter().map(|path| (path.clone(), CarouselItem { title: path.to_string_lossy().as_ref().into(), ..Default::default() }));
+    let count = photos.len();
+    if ui.get_carousel_screens().row_count() != count || ui.get_carousel_turns().row_count() == 0 {
+        let turns = |shuffle| -> ModelRc<CarouselTurn> {
+            let turns = kage_core::carousel_example(count, shuffle).into_iter();
+            ModelRc::new(VecModel::from_iter(turns.map(|t| CarouselTurn { at: t.at as i32, passed: ModelRc::new(VecModel::from(t.passed)) })))
+        };
+        ui.set_carousel_turns(turns(false));
+        ui.set_carousel_drawn(turns(true));
+    }
+    pictures::show(&ui.get_carousel_screens(), Frame::Exact(160, 90), rows(), |list| ui.set_carousel_screens(list));
+    pictures::show(&ui.get_carousel_film(), Frame::Exact(54, 30), rows(), |list| ui.set_carousel_film(list));
+    pictures::show(&ui.get_carousel_film_small(), Frame::Exact(36, 20), rows(), |list| ui.set_carousel_film_small(list));
 }
 
 /// As regras de desempenho.
@@ -1681,9 +1761,16 @@ fn spawn_backdrop(ui: &App, s: &State) {
     spawn_drafts(ui, blurred.into_iter().chain(small).collect());
 }
 
-/// O wallpaper por trás da prévia da barra: um quadro grande e o desfocado.
+/// O wallpaper por trás da prévia da barra.
 fn spawn_bar_pictures(ui: &App, s: &State) {
-    let Some(w) = bar_wallpaper(s).and_then(|id| s.config.wallpaper(&id)) else { return };
+    if let Some(id) = bar_wallpaper(s) {
+        spawn_large_picture(ui, s, &id);
+    }
+}
+
+/// Um quadro grande de um wallpaper, e o mesmo desfocado.
+fn spawn_large_picture(ui: &App, s: &State, id: &str) {
+    let Some(w) = s.config.wallpaper(id) else { return };
     // De uma página serve a miniatura: abri-la outra vez só para isto pesaria.
     let photo = Some(thumbnail_file(&w.id)).filter(|_| w.kind == MediaKind::Web);
     let (wallpaper, picture) = (photo.clone().unwrap_or_else(|| w.path.clone()), bar::picture_path(&w.id));
@@ -2742,6 +2829,17 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         draw_brand(&ui, None);
     });
 
+    handler!(on_banner_shown, |ui, state, timer| {
+        // A tela que muda no meio de outra coisa pede a faixa de novo no fim dela.
+        if let Ok(s) = state.try_borrow() {
+            draw_banner(&ui, &s);
+        }
+    });
+
+    handler!(on_prepare_banner, |ui, state, timer| {
+        spawn_banner(&ui, &state.borrow());
+    });
+
     handler!(on_carousel_shown, |ui, state, timer| {
         refresh_carousel(&ui, &state.borrow());
     });
@@ -3647,7 +3745,7 @@ fn wire_bar(ui: &App, state: &Shared, timer: &Rc<Timer>) {
 // ---------- atualização e novidades ----------
 
 thread_local! {
-    /// Última release achada no GitHub, esperando o "Atualizar agora".
+    /// Última release achada no GitHub, esperando o "Instalar agora".
     static LATEST: RefCell<Option<update::Release>> = const { RefCell::new(None) };
     /// "Instalar agora" da notificação do Windows: instala assim que a procura achar.
     static INSTALL_WHEN_FOUND: Cell<bool> = const { Cell::new(false) };
@@ -3665,9 +3763,8 @@ fn later_from_args() -> bool {
     true
 }
 
-fn show_changes(ui: &App, changes: Vec<String>) {
-    let changes: Vec<SharedString> = changes.into_iter().map(Into::into).collect();
-    ui.set_update_changes(ModelRc::new(VecModel::from(changes)));
+fn text_list(texts: impl IntoIterator<Item = impl Into<SharedString>>) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from(texts.into_iter().map(Into::into).collect::<Vec<SharedString>>()))
 }
 
 fn release_notes_model() -> ModelRc<ReleaseNote> {
@@ -3677,14 +3774,14 @@ fn release_notes_model() -> ModelRc<ReleaseNote> {
             version: n.version.into(),
             date: t(n.date).into(),
             title: t(n.title).into(),
-            items: ModelRc::new(VecModel::from(n.items.iter().map(|i| SharedString::from(t(i))).collect::<Vec<_>>())),
+            items: text_list(n.items.iter().map(|i| t(i))),
         })
         .collect();
     ModelRc::new(VecModel::from(notes))
 }
 
-/// Primeira abertura de uma versão nova: o cartão conta, uma vez, que o Kage atualizou. Na primeira
-/// instalação não há "de onde" ter vindo, e só anota a versão.
+/// Primeira abertura de uma versão nova: a tela da atualização conta, uma vez, que deu certo. Na
+/// primeira instalação não há "de onde" ter vindo, e só anota a versão.
 fn welcome_new_version(ui: &App, state: &Shared) {
     let current = update::current_version();
     let seen = state.borrow().config.general.seen_version.clone();
@@ -3693,8 +3790,12 @@ fn welcome_new_version(ui: &App, state: &Shared) {
     }
     if !seen.is_empty() && update::is_newer(&current, &seen) {
         let note = notes::NOTES.iter().find(|n| n.version == current);
-        show_changes(ui, update::highlights(note.into_iter().flat_map(|n| n.items.iter().copied())));
-        ui.set_update_card(2);
+        ui.set_update_highlights(text_list(update::highlights(note.into_iter().flat_map(|n| n.items.iter().map(|i| t(i))))));
+        ui.set_update_from(seen.into());
+        ui.set_update_done(true);
+        ui.set_dialog(UPDATE_DIALOG);
+        draw_banner(ui, &state.borrow());
+        spawn_banner(ui, &state.borrow());
         update::refresh_icons();
     }
     let mut s = state.borrow_mut();
@@ -3705,11 +3806,11 @@ fn welcome_new_version(ui: &App, state: &Shared) {
 /// Procura a última release em segundo plano. Sozinha (`interactive` falso), avisa num cartão
 /// quando há versão nova e fica quieta se a internet falhar.
 fn start_update_check(ui: &App, state: &Shared, interactive: bool) {
-    if matches!(ui.get_update_state(), 1 | 4 | 5) {
+    if matches!(ui.get_update_state(), SEARCHING | INSTALLING) {
         return;
     }
     let before = ui.get_update_state();
-    ui.set_update_state(1);
+    ui.set_update_state(SEARCHING);
     ui.set_update_detail("".into());
     let general = state.borrow().config.general.clone();
     let weak = ui.as_weak();
@@ -3718,20 +3819,22 @@ fn start_update_check(ui: &App, state: &Shared, interactive: bool) {
         let result = update::latest();
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
-            let now = time_label();
             let install = INSTALL_WHEN_FOUND.take();
+            let on_screen = ui.get_dialog() == UPDATE_DIALOG && !ui.get_update_done();
             match result {
                 Ok(Some(release)) if update::is_newer(&release.version, &current) => {
-                    ui.set_update_state(3);
+                    ui.set_update_state(FOUND);
                     ui.set_update_version(release.version.clone().into());
+                    // Zero: a release ainda não tem os arquivos, e a tela não fala de tamanho.
+                    let size = Some(update::download_size(&release)).filter(|&bytes| bytes > 0);
+                    ui.set_update_size(size.map(|bytes| format!("{} MB", megabytes(bytes))).unwrap_or_default().into());
                     let notes = update::plain_notes(&release.notes);
-                    show_changes(&ui, update::highlights(update::note_items(&notes)));
-                    ui.set_update_notes(notes.into());
-                    ui.set_update_detail(
-                        tf("Você tem a {}. A troca leva poucos segundos e mantém wallpapers, skins e configurações.", &[&current]).into(),
-                    );
-                    if !interactive && general.may_announce(&release.version, kage_core::unix_now()) {
-                        ui.set_update_card(1);
+                    ui.set_update_changes(text_list(update::highlights(update::note_items(&notes))));
+                    ui.set_update_items(text_list(update::whole_list(&notes)));
+                    ui.invoke_prepare_banner();
+                    // Com a tela da atualização aberta, a pessoa já está vendo o que o cartão diria.
+                    if !interactive && !on_screen && general.may_announce(&release.version, kage_core::unix_now()) {
+                        ui.set_update_card(true);
                     }
                     LATEST.with(|l| *l.borrow_mut() = Some(release));
                     if install {
@@ -3739,12 +3842,13 @@ fn start_update_check(ui: &App, state: &Shared, interactive: bool) {
                     }
                 }
                 Ok(_) => {
-                    ui.set_update_state(2);
-                    ui.set_update_detail(tf("Você tem a versão {}, a mais recente. Procurado às {}.", &[&current, &now]).into());
+                    ui.set_update_state(UP_TO_DATE);
+                    ui.set_update_checked(time_label().into());
                 }
-                Err(e) if interactive => {
-                    ui.set_update_state(6);
-                    ui.set_update_detail(tf("Não deu para procurar: {}.", &[&e]).into());
+                Err(e) if interactive || on_screen => {
+                    ui.set_update_state(FAILED);
+                    ui.set_update_stage(-1);
+                    ui.set_update_detail(format!("{}.", capitalized(&e)).into());
                 }
                 Err(_) => {
                     ui.set_update_state(before);
@@ -3754,25 +3858,20 @@ fn start_update_check(ui: &App, state: &Shared, interactive: bool) {
     });
 }
 
-/// Baixa, confere e instala a versão achada; no fim reabre o motor e a janela já na nova. O diálogo
-/// Atualizações e o cartão mostram o andamento.
+/// Baixa, confere e instala a versão achada; no fim reabre o motor e a janela já na nova. A tela da
+/// atualização mostra o andamento; fechada, a instalação segue.
 fn start_update_install(ui: &App) {
-    let Some(release) = LATEST.with(|l| l.borrow().clone()) else { return };
-    let current = update::current_version();
-    let failed = |ui: &App, text: String| {
-        ui.set_update_state(6);
-        ui.set_update_detail(text.into());
-    };
+    let Some(release) = LATEST.with(|l| l.borrow().clone()).filter(|_| ui.get_update_state() != INSTALLING) else { return };
+    ui.set_update_stage(update::Stage::Download as i32);
     let Some(dir) = update::install_dir() else {
-        return failed(ui, t("Não achou a pasta do Kage.").into());
+        return update_failed(ui, t("Não achou a pasta do Kage.").into());
     };
     if update::is_dev_build(&dir) {
-        return failed(ui, t("Esta cópia foi compilada do código (pasta target): atualize pelo código-fonte.").into());
+        return update_failed(ui, t("Esta cópia foi compilada do código (pasta target): atualize pelo código-fonte.").into());
     }
-    ui.set_update_state(4);
+    ui.set_update_state(INSTALLING);
     ui.set_update_progress(0.0);
-    ui.set_update_step(t("Baixando…").into());
-    ui.set_update_detail(t("Baixando do GitHub e conferindo cada arquivo.").into());
+    ui.set_update_amount("".into());
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         // Só repassa à janela quando o número inteiro da porcentagem muda.
@@ -3786,42 +3885,57 @@ fn start_update_install(ui: &App) {
                     return;
                 }
                 let weak = weak.clone();
+                let amount = tf("{} de {} MB", &[&megabytes(done), &megabytes(total)]);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
                         ui.set_update_progress(fraction);
-                        ui.set_update_step(tf("Baixando · {}%", &[&percent]).into());
+                        ui.set_update_amount(amount.into());
                     }
                 });
             }
         };
-        let tell = |state: i32, step: &'static str, detail: String| {
+        let entered = |stage: update::Stage| {
             let weak = weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    ui.set_update_state(state);
-                    ui.set_update_step(step.into());
-                    ui.set_update_detail(detail.into());
+                    ui.set_update_stage(stage as i32);
+                    // A janela vai fechar sozinha: quem tinha saído desta tela vê por quê.
+                    if stage == update::Stage::Reopen {
+                        ui.set_dialog(UPDATE_DIALOG);
+                    }
                 }
             });
         };
-        let installed = update::download(&release, &dir, progress).and_then(|files| {
-            tell(5, t("Instalando…"), t("Conferindo se a versão nova abre neste PC.").into());
-            update::install(&dir, &files, update::check)
-        });
-        match installed {
-            Ok(()) => {
-                tell(5, t("Pronto, reabrindo…"), t("O Kage fecha e já volta na versão nova.").into());
-                engine::restart();
-                std::thread::sleep(TIME_TO_READ);
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = weak.upgrade() {
-                        reopen_updated(&ui, &dir);
-                    }
-                });
-            }
-            Err(e) => tell(6, "", tf("{}. O Kage continua na versão {}.", &[&capitalized(&e), &current])),
+        let installed = update::apply(&release, &dir, progress, entered);
+        if installed.is_ok() {
+            entered(update::Stage::Reopen);
+            engine::restart();
+            std::thread::sleep(TIME_TO_READ);
         }
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            match installed {
+                Ok(()) => reopen_updated(&ui, &dir),
+                Err((stage, why)) => {
+                    ui.set_update_stage(stage as i32);
+                    update_failed(&ui, format!("{}.", capitalized(&why)));
+                }
+            }
+        });
     });
+}
+
+/// A instalação parou, no passo que já está em `update-stage`. Com a tela dela fechada, o cartão conta.
+fn update_failed(ui: &App, why: String) {
+    ui.set_update_state(FAILED);
+    ui.set_update_detail(why.into());
+    if ui.get_dialog() != UPDATE_DIALOG {
+        ui.set_update_card(true);
+    }
+}
+
+fn megabytes(bytes: u64) -> u64 {
+    (bytes + (1 << 19)) >> 20
 }
 
 fn capitalized(text: &str) -> String {
@@ -3829,7 +3943,7 @@ fn capitalized(text: &str) -> String {
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
-/// Quanto o "Pronto, reabrindo…" fica na tela.
+/// Quanto o "Pronto, reabrindo" fica na tela.
 const TIME_TO_READ: Duration = Duration::from_millis(800);
 
 /// Abre a janela da versão nova e fecha esta. A nova espera este processo sair antes de aparecer.
@@ -3842,10 +3956,7 @@ fn reopen_updated(ui: &App, dir: &Path) {
             let _ = ui.hide();
             let _ = slint::quit_event_loop();
         }
-        Err(e) => {
-            ui.set_update_state(6);
-            ui.set_update_detail(tf("A versão nova está instalada, mas não reabriu ({}). Feche o Kage e abra de novo.", &[&e]).into());
-        }
+        Err(e) => update_failed(ui, tf("A versão nova está instalada, mas não reabriu ({}). Feche o Kage e abra de novo.", &[&e])),
     }
 }
 
@@ -3861,17 +3972,19 @@ fn run_ui_command(ui: &App, state: &Shared, timer: &Rc<Timer>, command: kage_cor
     match command {
         UiCommand::Show => {}
         UiCommand::Updates => {
-            ui.set_dialog(10);
+            ui.set_update_done(false);
+            ui.set_dialog(UPDATE_DIALOG);
             start_update_check(ui, state, true);
         }
-        // Já achada pela janela: o cartão dela já apareceu.
-        UiCommand::NewVersion if ui.get_update_state() == 3 => {}
+        // Já achada pela janela: o cartão dela já apareceu, ou a instalação já começou.
+        UiCommand::NewVersion if LATEST.with(|l| l.borrow().is_some()) => {}
         UiCommand::NewVersion => start_update_check(ui, state, false),
         UiCommand::Install => {
-            ui.set_dialog(10);
-            if ui.get_update_state() == 3 {
+            ui.set_update_done(false);
+            ui.set_dialog(UPDATE_DIALOG);
+            if ui.get_update_state() == FOUND {
                 start_update_install(ui);
-            } else if !matches!(ui.get_update_state(), 4 | 5) {
+            } else if ui.get_update_state() != INSTALLING {
                 INSTALL_WHEN_FOUND.set(true);
                 start_update_check(ui, state, true);
             }
@@ -3887,7 +4000,7 @@ fn run_ui_command(ui: &App, state: &Shared, timer: &Rc<Timer>, command: kage_cor
                 None => show_toast(ui, timer, t("Nenhum wallpaper na tela para customizar")),
             }
         }
-        UiCommand::News => ui.set_dialog(11),
+        UiCommand::News => ui.set_dialog(NEWS_DIALOG),
         UiCommand::Taskbar => {
             ui.set_dialog(0);
             ui.set_settings_open(false);
@@ -3945,7 +4058,7 @@ fn wire_updates(ui: &App, state: &Shared, timer: &Rc<Timer>) {
         let (weak, state) = (ui.as_weak(), state.clone());
         ui.on_update_later(move || {
             let Some(ui) = weak.upgrade() else { return };
-            ui.set_update_card(0);
+            ui.set_update_card(false);
             let mut s = state.borrow_mut();
             s.config.general.announce_later(&ui.get_update_version(), kage_core::unix_now());
             let _ = save(&mut s);

@@ -11,6 +11,20 @@ pub struct Note {
 
 pub const NOTES: &[Note] = &[
     Note {
+        version: "0.9.0",
+        date: "30 de dezembro de 2026",
+        title: "Atualização numa tela só dela",
+        items: &[
+            "Tela nova de atualização: o seu wallpaper aparece aos poucos enquanto a versão nova baixa, com cada passo à vista. Dá para fechar a tela no meio, que a instalação continua.",
+            "Depois de atualizar, a mesma tela conta o que mudou.",
+            "Carrossel com exemplos: a ordem em sequência e a aleatória aparecem funcionando lado a lado, com os seus wallpapers. Clicar em uma delas escolhe.",
+            "Novidades em duas colunas: escolha a versão à esquerda e leia o que mudou à direita.",
+            "A notificação do Windows de versão nova ganhou uma imagem.",
+            "Com um diálogo aberto, a página de trás não rola mais com a rodinha do mouse.",
+            "Se o arquivo da versão nova vier estragado, o Kage avisa e continua na de antes, sem a caixa de erro do Windows.",
+        ],
+    },
+    Note {
         version: "0.8.1",
         date: "29 de dezembro de 2026",
         title: "Ícone novo, sem fundo",

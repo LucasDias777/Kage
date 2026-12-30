@@ -15,16 +15,28 @@ use windows_core::HSTRING;
 
 const APP_ID: &str = "LucasDias777.Kage";
 const LOGO: &[u8] = include_bytes!("../../../assets/brand/kage-notification.png");
+/// A imagem larga de cima, no aviso de versão nova.
+const HERO: &[u8] = include_bytes!("../../../assets/brand/kage-notification-topo.jpg");
 
 fn logo_path() -> PathBuf {
     kage_core::data_dir().join("notificacao.png")
+}
+
+/// O Windows lê as imagens do disco: grava a que falta ou mudou de uma versão para outra.
+fn place(image: &[u8], path: &Path) -> Result<(), String> {
+    if std::fs::metadata(path).map(|m| m.len()).ok() == Some(image.len() as u64) {
+        return Ok(());
+    }
+    std::fs::write(path, image).map_err(|e| format!("não gravou a imagem da notificação ({e})"))
 }
 
 /// Avisa que saiu a `version`. Erro quando o Windows não aceita (notificações desligadas).
 pub fn show_update(version: &str, current: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("kage.exe");
     register(APP_ID, URL_SCHEME, &exe, &logo_path())?;
-    send(APP_ID, "atualizacao", &update_xml(version, current, &logo_path()), true).map_err(|e| e.message())
+    let hero = kage_core::data_dir().join("notificacao-topo.jpg");
+    place(HERO, &hero)?;
+    send(APP_ID, "atualizacao", &update_xml(version, current, &logo_path(), &hero), true).map_err(|e| e.message())
 }
 
 /// O aviso de uma skin (o fim do cronômetro). Clicar nele só o fecha.
@@ -39,8 +51,12 @@ pub fn show_message(title: &str, text: &str) -> Result<(), String> {
     send(APP_ID, "skin", &message_xml(title, text, &logo_path()), true).map_err(|e| e.message())
 }
 
+fn file_url(path: &Path) -> String {
+    format!("file:///{}", path.display().to_string().replace('\\', "/"))
+}
+
 fn message_xml(title: &str, text: &str, logo: &Path) -> String {
-    let logo = format!("file:///{}", logo.display().to_string().replace('\\', "/"));
+    let logo = file_url(logo);
     let [title, text, logo] = [title, text, &logo].map(escape);
     format!(
         "<toast><visual><binding template=\"ToastGeneric\"><text>{title}</text><text>{text}</text>\
@@ -56,9 +72,7 @@ pub fn clear() {
 }
 
 fn register(app_id: &str, scheme: &str, exe: &Path, logo: &Path) -> Result<(), String> {
-    if std::fs::metadata(logo).map(|m| m.len()).ok() != Some(LOGO.len() as u64) {
-        std::fs::write(logo, LOGO).map_err(|e| format!("não gravou o ícone ({e})"))?;
-    }
+    place(LOGO, logo)?;
     let app = format!(r"Software\Classes\AppUserModelId\{app_id}");
     let url = format!(r"Software\Classes\{scheme}");
     set(&app, "DisplayName", "Kage")?;
@@ -80,15 +94,16 @@ fn set(key: &str, name: &str, value: &str) -> Result<(), String> {
         .map_err(|e| format!("o Windows não registrou a notificação ({})", e.message()))
 }
 
-fn update_xml(version: &str, current: &str, logo: &Path) -> String {
-    let logo = format!("file:///{}", logo.display().to_string().replace('\\', "/"));
+fn update_xml(version: &str, current: &str, logo: &Path, hero: &Path) -> String {
+    let (logo, hero) = (file_url(logo), file_url(hero));
     let [open, install] = [UiCommand::Updates, UiCommand::Install].map(|c| format!("{URL_SCHEME}:{}", c.arg()));
     let later = format!("{URL_SCHEME}:{URL_LATER}/{version}");
-    let [open, install, later, logo, title, text, now, after] = [
+    let [open, install, later, logo, hero, title, text, now, after] = [
         &open,
         &install,
         &later,
         &logo,
+        &hero,
         &tf("Kage {} disponível", &[&version]),
         &tf("Você está na {}. Instalar leva alguns segundos e mantém wallpapers, skins e configurações.", &[&current]),
         t("Instalar agora"),
@@ -97,7 +112,8 @@ fn update_xml(version: &str, current: &str, logo: &Path) -> String {
     .map(escape);
     format!(
         "<toast launch=\"{open}\" activationType=\"protocol\"><visual><binding template=\"ToastGeneric\">\
-         <text>{title}</text><text>{text}</text><image placement=\"appLogoOverride\" src=\"{logo}\"/></binding></visual>\
+         <text>{title}</text><text>{text}</text><image placement=\"appLogoOverride\" src=\"{logo}\"/>\
+         <image placement=\"hero\" src=\"{hero}\"/></binding></visual>\
          <actions><action content=\"{now}\" activationType=\"protocol\" arguments=\"{install}\"/>\
          <action content=\"{after}\" activationType=\"protocol\" arguments=\"{later}\"/></actions></toast>"
     )
@@ -129,11 +145,12 @@ mod tests {
 
     #[test]
     fn the_notice_is_valid_xml_even_with_a_strange_version() {
-        let xml = update_xml("0.2.0<&\">", "0.1.7", Path::new(r"C:\Users\João & Cia\notificacao.png"));
+        let folder = Path::new(r"C:\Users\João & Cia");
+        let xml = update_xml("0.2.0<&\">", "0.1.7", &folder.join("notificacao.png"), &folder.join("notificacao-topo.jpg"));
         let document = XmlDocument::new().unwrap();
         document.LoadXml(&HSTRING::from(xml.as_str())).unwrap();
         document.LoadXml(&HSTRING::from(message_xml("Foco <1>", "\"Pausa\" & café", Path::new(r"C:\Kage\n.png")))).unwrap();
-        for piece in ["kage:atualizacoes", "kage:atualizar", "kage:depois/0.2.0", "file:///C:/Users/"] {
+        for piece in ["kage:atualizacoes", "kage:atualizar", "kage:depois/0.2.0", "file:///C:/Users/", "placement=\"hero\""] {
             assert!(xml.contains(piece), "{piece}");
         }
     }
@@ -143,9 +160,10 @@ mod tests {
     #[ignore = "mexe no registro e na central de notificações do usuário"]
     fn windows_accepts_the_notice() {
         let (app, scheme) = ("LucasDias777.Kage.Teste", "kage-teste");
-        let logo = std::env::temp_dir().join("kage-notificacao-teste.png");
+        let [logo, hero] = ["kage-notificacao-teste.png", "kage-notificacao-topo-teste.jpg"].map(|name| std::env::temp_dir().join(name));
         register(app, scheme, Path::new(r"C:\Kage\kage.exe"), &logo).unwrap();
-        let sent = send(app, "atualizacao", &update_xml("9.9.9", "0.1.7", &logo), false);
+        place(HERO, &hero).unwrap();
+        let sent = send(app, "atualizacao", &update_xml("9.9.9", "0.1.7", &logo, &hero), false);
         std::thread::sleep(std::time::Duration::from_millis(500));
         let history = ToastNotificationManager::History().unwrap();
         let id = HSTRING::from(app);
@@ -154,7 +172,7 @@ mod tests {
         for key in [format!(r"Software\Classes\AppUserModelId\{app}"), format!(r"Software\Classes\{scheme}")] {
             unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)) }.ok().unwrap();
         }
-        let _ = std::fs::remove_file(&logo);
+        let _ = [logo, hero].map(std::fs::remove_file);
         sent.unwrap();
         assert_eq!(kept.unwrap(), 1);
     }

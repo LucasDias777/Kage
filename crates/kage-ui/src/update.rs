@@ -1,6 +1,7 @@
 //! Atualização pelo GitHub: compara a versão instalada com a última release pública do
 //! repositório, baixa o `kage.exe` e o `kage-engine.exe` novos, confere tamanho e SHA-256 e troca
-//! os da pasta do Kage. Não precisa de login: o repositório é público.
+//! os da pasta do Kage. Não precisa de login: o repositório é público. [`apply`] faz tudo e diz em
+//! que passo está: são os da tela da atualização.
 //!
 //! A troca usa o fato de o Windows deixar renomear um .exe aberto: o atual vira `.old`, o novo
 //! entra no lugar e é aberto uma vez para conferir que funciona neste PC. Se não abrir, o antigo
@@ -19,6 +20,9 @@ use windows::Security::Cryptography::CryptographicBuffer;
 use windows::Storage::Streams::IBuffer;
 use windows::Web::Http::{HttpClient, HttpCompletionOption};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::System::Diagnostics::Debug::{
+    SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode, SetThreadErrorMode, THREAD_ERROR_MODE,
+};
 use windows::Win32::UI::Shell::{
     IShellItem, IThumbnailCache, LocalThumbnailCache, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHCreateItemFromParsingName,
     WTS_FORCEEXTRACTION,
@@ -45,14 +49,60 @@ pub fn is_dev_build(dir: &Path) -> bool {
     dir.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target"))
 }
 
-/// Baixa os dois arquivos da release para a pasta temporária, conferindo cada um.
-/// `progress` recebe os bytes já baixados e o total.
-pub fn download(release: &Release, dir: &Path, progress: impl Fn(u64, u64) + Clone + Send + 'static) -> Result<Vec<PathBuf>, String> {
-    let wanted: Vec<&Asset> = FILES
-        .iter()
-        .map(|name| release.assets.iter().find(|a| a.name.eq_ignore_ascii_case(name)))
-        .collect::<Option<_>>()
-        .ok_or_else(|| tf("a versão {} não tem os arquivos do Kage", &[&release.version]))?;
+/// Os passos da instalação, na ordem em que a tela os mostra (`update-stage`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stage {
+    Download,
+    Verify,
+    Test,
+    Reopen,
+}
+
+/// Baixa, confere, troca e testa a versão nova. `entered` avisa cada passo, `progress` recebe os bytes
+/// já baixados e o total, e o erro traz o passo em que parou.
+pub fn apply(
+    release: &Release,
+    dir: &Path,
+    progress: impl Fn(u64, u64) + Clone + Send + 'static,
+    entered: impl Fn(Stage),
+) -> Result<(), (Stage, String)> {
+    let step = |stage| {
+        entered(stage);
+        move |why| (stage, why)
+    };
+    let done = (|| {
+        let failed = step(Stage::Download);
+        let files = download(release, dir, progress).map_err(failed)?;
+        let failed = step(Stage::Verify);
+        files.iter().try_for_each(verify).map_err(failed)?;
+        let failed = step(Stage::Test);
+        let paths: Vec<PathBuf> = files.into_iter().map(|f| f.path).collect();
+        install(dir, &paths, check).map_err(failed)
+    })();
+    // O download que não serviu não fica ocupando a pasta.
+    let _ = std::fs::remove_dir_all(dir.join(STAGING));
+    done
+}
+
+/// Os arquivos do Kage nesta release; `None` se faltar algum.
+fn wanted(release: &Release) -> Option<Vec<&Asset>> {
+    FILES.iter().map(|name| release.assets.iter().find(|a| a.name.eq_ignore_ascii_case(name))).collect()
+}
+
+/// Quanto a atualização baixa, em bytes.
+pub fn download_size(release: &Release) -> u64 {
+    wanted(release).into_iter().flatten().map(|a| a.size).sum()
+}
+
+/// Um arquivo já baixado, com o SHA-256 que o GitHub publicou para ele.
+struct Staged {
+    path: PathBuf,
+    sha256: Option<String>,
+}
+
+/// Baixa os dois arquivos da release para a pasta temporária.
+fn download(release: &Release, dir: &Path, progress: impl Fn(u64, u64) + Clone + Send + 'static) -> Result<Vec<Staged>, String> {
+    let wanted = wanted(release).ok_or_else(|| tf("a versão {} não tem os arquivos do Kage", &[&release.version]))?;
     let total: u64 = wanted.iter().map(|a| a.size).sum();
     let staging = dir.join(STAGING);
     let _ = std::fs::remove_dir_all(&staging);
@@ -63,20 +113,26 @@ pub fn download(release: &Release, dir: &Path, progress: impl Fn(u64, u64) + Clo
     for asset in wanted {
         let bytes = fetch(&client, asset, done, total, progress.clone())?;
         if bytes.len() as u64 != asset.size {
-            return Err(tf("{} chegou incompleto ({} de {} bytes)", &[&asset.name, &bytes.len(), &asset.size]));
-        }
-        if let Some(expected) = &asset.sha256
-            && sha256(&bytes)? != *expected
-        {
-            return Err(tf("{} não confere com o SHA-256 publicado", &[&asset.name]));
+            return Err(tf("o arquivo {} chegou incompleto", &[&asset.name]));
         }
         let path = staging.join(&asset.name);
         std::fs::write(&path, &bytes).map_err(|e| tf("não gravou {} ({})", &[&asset.name, &e]))?;
         done += asset.size;
         progress(done, total);
-        out.push(path);
+        out.push(Staged { path, sha256: asset.sha256.clone() });
     }
     Ok(out)
+}
+
+/// O arquivo gravado no disco é igual ao que o GitHub publicou?
+fn verify(file: &Staged) -> Result<(), String> {
+    let Some(expected) = &file.sha256 else { return Ok(()) };
+    let name = file.path.file_name().unwrap_or_default().to_string_lossy();
+    let bytes = std::fs::read(&file.path).map_err(|e| tf("não deu para conferir {} ({})", &[&name, &e]))?;
+    if sha256(&bytes).map_err(|e| tf("não deu para conferir {} ({})", &[&name, &e.message()]))? != *expected {
+        return Err(tf("o arquivo {} chegou diferente do original", &[&name]));
+    }
+    Ok(())
 }
 
 fn fetch(client: &HttpClient, asset: &Asset, before: u64, total: u64, progress: impl Fn(u64, u64) + Send + 'static) -> Result<Vec<u8>, String> {
@@ -98,20 +154,32 @@ fn fetch(client: &HttpClient, asset: &Asset, before: u64, total: u64, progress: 
     Ok(bytes.to_vec())
 }
 
-fn sha256(bytes: &[u8]) -> Result<String, String> {
-    let hash = (|| {
-        let provider = HashAlgorithmProvider::OpenAlgorithm(&HashAlgorithmNames::Sha256()?)?;
-        let digest = provider.HashData(&CryptographicBuffer::CreateFromByteArray(bytes)?)?;
-        CryptographicBuffer::EncodeToHexString(&digest)
-    })();
-    hash.map(|h| h.to_string().to_ascii_lowercase()).map_err(|e| tf("não calculou o SHA-256 ({})", &[&e.message()]))
+fn sha256(bytes: &[u8]) -> windows_core::Result<String> {
+    let provider = HashAlgorithmProvider::OpenAlgorithm(&HashAlgorithmNames::Sha256()?)?;
+    let digest = provider.HashData(&CryptographicBuffer::CreateFromByteArray(bytes)?)?;
+    Ok(CryptographicBuffer::EncodeToHexString(&digest)?.to_string().to_ascii_lowercase())
+}
+
+/// Um arquivo que não é um programa faz o Windows mostrar a caixa de erro dele, e a instalação ficaria
+/// parada até alguém fechá-la. Aqui o erro só volta para o Kage. A linha de execução cobre a abertura; o
+/// processo passa a mesma regra para quem ele abre, que ainda pode falhar antes de começar (falta de uma DLL).
+fn without_error_boxes<T>(open: impl FnOnce() -> T) -> T {
+    let quiet = SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX;
+    let mut thread = THREAD_ERROR_MODE::default();
+    unsafe {
+        let _ = SetThreadErrorMode(quiet, Some(&mut thread));
+        let process = SetErrorMode(quiet);
+        SetErrorMode(process | quiet);
+        let opened = open();
+        SetErrorMode(process);
+        let _ = SetThreadErrorMode(thread, None);
+        opened
+    }
 }
 
 /// O `kage.exe` da pasta abre e responde?
-pub fn check(dir: &Path) -> Result<(), String> {
-    let mut process = Command::new(dir.join(FILES[0]))
-        .arg(CHECK_ARG)
-        .spawn()
+fn check(dir: &Path) -> Result<(), String> {
+    let mut process = without_error_boxes(|| Command::new(dir.join(FILES[0])).arg(CHECK_ARG).spawn())
         .map_err(|e| tf("a versão nova não abriu neste PC (erro {})", &[&e.raw_os_error().unwrap_or_default()]))?;
     let start = Instant::now();
     loop {
@@ -128,7 +196,7 @@ pub fn check(dir: &Path) -> Result<(), String> {
 }
 
 /// Troca os .exe da pasta pelos baixados e confere com `check`. Se algo falhar, os antigos voltam.
-pub fn install(dir: &Path, downloaded: &[PathBuf], check: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+fn install(dir: &Path, downloaded: &[PathBuf], check: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
     let mut swapped: Vec<(PathBuf, PathBuf)> = Vec::new();
     let undo = |swapped: &[(PathBuf, PathBuf)]| {
         for (target, old) in swapped.iter().rev() {
@@ -249,6 +317,12 @@ pub fn note_items(notes: &str) -> impl Iterator<Item = &str> {
     notes.lines().filter_map(|l| l.strip_prefix("•  "))
 }
 
+/// As mudanças inteiras; notas escritas sem lista entram por parágrafo.
+pub fn whole_list(notes: &str) -> Vec<&str> {
+    let items: Vec<&str> = note_items(notes).collect();
+    if items.is_empty() { notes.lines().filter(|l| !l.is_empty()).collect() } else { items }
+}
+
 /// Markdown da release em texto simples para a janela: sem `#`, `**` e com "•" nas listas.
 /// O que vem depois de um comentário `<!--` fica só na página da release (como instalar).
 pub fn plain_notes(markdown: &str) -> String {
@@ -323,6 +397,26 @@ mod tests {
     }
 
     #[test]
+    fn a_file_different_from_the_published_one_is_refused() {
+        let path = std::env::temp_dir().join(format!("kage-update-verify-{}", std::process::id()));
+        std::fs::write(&path, b"kage").unwrap();
+        let file = Staged { sha256: Some(sha256(b"kage").unwrap()), path };
+        assert_eq!(verify(&file), Ok(()));
+        std::fs::write(&file.path, b"kagE").unwrap();
+        assert!(verify(&file).is_err_and(|e| e.contains("diferente do original")));
+        let _ = std::fs::remove_file(&file.path);
+        assert!(verify(&file).is_err_and(|e| e.contains("conferir")), "sumiu do disco");
+    }
+
+    #[test]
+    fn the_size_counts_only_the_files_of_kage() {
+        let asset = |name: &str, size| Asset { name: name.into(), url: String::new(), size, sha256: None };
+        let release = |assets| Release { version: "9.9.9".into(), notes: String::new(), assets };
+        assert_eq!(download_size(&release(vec![asset("Kage.zip", 50), asset("kage-engine.exe", 4), asset("Kage.exe", 22)])), 26);
+        assert_eq!(download_size(&release(vec![asset("kage.exe", 22)])), 0, "sem um deles, não há o que baixar");
+    }
+
+    #[test]
     fn the_card_gets_the_start_of_the_first_changes() {
         let notes = plain_notes("## Título\n\n- Carrossel: os wallpapers trocam sozinhos. Passa por tudo.\n- Trocar de wallpaper não pisca mais: um some enquanto o outro aparece.\n- Terceira.\n- Quarta.");
         assert_eq!(
@@ -330,5 +424,7 @@ mod tests {
             ["Carrossel: os wallpapers trocam sozinhos", "Trocar de wallpaper não pisca mais", "Terceira"]
         );
         assert!(highlights(note_items("sem lista")).is_empty());
+        assert_eq!(whole_list(&notes).len(), 4, "o título não é uma mudança");
+        assert_eq!(whole_list("Um parágrafo.\n\nOutro."), ["Um parágrafo.", "Outro."]);
     }
 }

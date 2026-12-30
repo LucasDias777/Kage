@@ -83,6 +83,12 @@ export struct CarouselItem {
     picked: bool,
 }
 
+// Um passo do exemplo do carrossel: quem está na tela e quem já passou nesta volta.
+export struct CarouselTurn {
+    at: int,
+    passed: [bool],
+}
+
 // A página de uma grade (pages.rs).
 export struct PageInfo {
     // Contando de 1.
@@ -199,6 +205,9 @@ export global Drawn {
     in property <image> big-logo;
     // O símbolo no cartão de atualização (36 px).
     in property <image> symbol;
+    // A faixa da tela da atualização: acesa e apagada.
+    in property <image> banner;
+    in property <image> banner-off;
 }
 
 // Busca nas configurações: os cartões se escondem sozinhos quando o texto não é deles.
@@ -249,4 +258,9 @@ export global Theme {
     out property <color> dialog-footer: dark ? #1c1c1e : #f0f0f2;
     // Fundo das prévias de skin: escuro nos dois temas, como uma área de trabalho.
     out property <color> preview: #1a1a1a;
+    // A moldura do monitor nos exemplos do carrossel, e as cores que entram no lugar das fotos de quem ainda não tem wallpaper.
+    out property <color> example-frame: dark ? #57575c : #2c2c2e;
+    pure public function example(at: int) -> color {
+        return at == 0 ? #d4430c : at == 1 ? #2f6fb5 : at == 2 ? #3a8f5c : at == 3 ? #7a4fb0 : #c79a2b;
+    }
 }

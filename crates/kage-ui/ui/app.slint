@@ -2,22 +2,24 @@
 // A lógica fica em src/main.rs.
 
 import { Palette } from "std-widgets.slint";
-import { Theme, WallpaperItem, MonitorItem, SkinCard, PageInfo, NavCount, SkinChoice, BackdropItem, AppRuleItem, BarNav, BarLookItem, BarWindowItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem } from "theme.slint";
+import { Theme, WallpaperItem, MonitorItem, SkinCard, PageInfo, NavCount, SkinChoice, BackdropItem, AppRuleItem, BarNav, BarLookItem, BarWindowItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem, CarouselTurn } from "theme.slint";
 import {
     Icon, PageMark, IconButton, CaptionButton, TabRow, TopTab, TextBox, MenuEntry, MenuSeparator, Flyout, DropDown, ToggleSwitch, Check,
     RangeSlider, PausePlay, Segmented, PrimaryButton, SecondaryButton, TextButton, SectionHeader, SettingsSection, SettingsCard,
-    ChevronButton, NavList, NavItem, CardButton, Badge, EmptyState, Dialog,
+    ChevronButton, NavList, NavItem, CardButton, Badge, EmptyState, Shield, FocusEdge, Dialog,
 } from "controls.slint";
 import { WindowCard } from "window-card.slint";
 import { AddDialog } from "add-dialog.slint";
 import { CarouselDialog } from "carousel-dialog.slint";
 import { UpdateCard } from "update-card.slint";
+import { UpdateScreen } from "update-screen.slint";
+import { NewsDialog } from "news-dialog.slint";
 import { TaskbarPage } from "taskbar-page.slint";
 import { ColorDialog } from "color-dialog.slint";
 import { UseDialog, SkinScreensDialog, MonitorsDialog } from "screens.slint";
 import { PageBar } from "pages.slint";
 
-export { Theme, WallpaperItem, MonitorItem, SkinCard, PageInfo, NavCount, SkinChoice, BackdropItem, AppRuleItem, BarNav, BarLookItem, BarWindowItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem }
+export { Theme, WallpaperItem, MonitorItem, SkinCard, PageInfo, NavCount, SkinChoice, BackdropItem, AppRuleItem, BarNav, BarLookItem, BarWindowItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem, CarouselTurn }
 
 // Um número do motor, com o ícone do que ele mede.
 component EngineNumber inherits HorizontalLayout {
@@ -685,6 +687,12 @@ export component App inherits Window {
     in-out property <int> carousel-which;
     in property <[CarouselItem]> carousel-items;
     in property <int> carousel-picked;
+    // Os exemplos dos dois modos: as fotos no monitor e na fila (nos dois tamanhos dela), e os passos de cada um.
+    in property <[CarouselItem]> carousel-screens;
+    in property <[CarouselItem]> carousel-film;
+    in property <[CarouselItem]> carousel-film-small;
+    in property <[CarouselTurn]> carousel-turns;
+    in property <[CarouselTurn]> carousel-drawn;
     callback set-carousel-on(bool);
     callback set-carousel-time(int);
     callback set-carousel-order(int);
@@ -923,8 +931,12 @@ export component App inherits Window {
         if root.dialog != 14 { root.forget-bar-color(); }
         if root.dialog == 13 { root.carousel-shown(); }
         if root.dialog == 9 { root.brand-shown(); }
+        root.banner-shown();
+        if root.dialog != 10 { root.update-done = false; }
+        // Quem abre Atualizações quer saber se há versão nova.
+        if root.dialog == 10 && !root.update-done && root.update-state == 0 { root.check-update(); }
         // Atualizações e Novidades já dizem o que o cartão diz.
-        if (root.dialog == 10 || root.dialog == 11) && root.update-state != 4 && root.update-state != 5 { root.update-card = 0; }
+        if root.dialog == 10 || root.dialog == 11 { root.update-card = false; }
     }
     callback open-skin-settings(string);
     callback skin-action(string, string);
@@ -980,6 +992,10 @@ export component App inherits Window {
     // O Sobre ou o cartão de atualização abriu: a marca é desenhada agora, no tamanho deles.
     callback brand-shown();
     changed update-card => { root.brand-shown(); }
+    // A tela da atualização abriu ou fechou, ou a foto dela mudou.
+    callback banner-shown();
+    // Saiu versão nova: a foto grande já vai sendo feita.
+    callback prepare-banner();
     // O diálogo Carrossel abriu: os cards dele são montados agora.
     callback carousel-shown();
     in property <PageInfo> library-pages;
@@ -993,19 +1009,34 @@ export component App inherits Window {
     // Largura dos cards agora: as fotos são refeitas nesse tamanho quando ela para de mudar.
     callback cards-sized(length);
 
-    // Atualização pelo GitHub. Estados: 0 ainda não procurou, 1 procurando, 2 em dia,
-    // 3 versão nova, 4 baixando, 5 instalando, 6 erro.
+    // Atualização pelo GitHub. Estados: 0 ainda não procurou, 1 procurando, 2 em dia, 3 versão nova, 4 instalando,
+    // 5 não deu certo.
     in property <int> update-state;
+    // O passo da instalação: 0 baixar, 1 conferir, 2 testar, 3 reabrir. Quando não deu certo, onde parou; -1, na procura.
+    in property <int> update-stage;
     in property <string> update-version;
-    in property <string> update-notes;
+    // "26 MB" e, baixando, "17 de 26 MB".
+    in property <string> update-size;
+    in property <string> update-amount;
     in property <float> update-progress;
+    // Por que não deu certo.
     in property <string> update-detail;
-    // Andamento curto, no cartão: "Baixando · 40%".
-    in property <string> update-step;
-    // Cartão no canto: 0 nenhum, 1 versão nova e a instalação dela, 2 acabou de atualizar.
-    in-out property <int> update-card;
+    // A hora da última procura.
+    in property <string> update-checked;
+    // As mudanças da versão nova: inteiras, e o começo das primeiras para o cartão.
+    in property <[string]> update-items;
     in property <[string]> update-changes;
+    // Acabou de atualizar: a tela conta, uma vez, de que versão veio e o que mudou.
+    in-out property <bool> update-done;
+    in property <string> update-from;
+    in property <[string]> update-highlights;
+    // O cartão no canto: saiu versão nova, ou a instalação parou com a tela dela fechada.
+    in-out property <bool> update-card;
     callback update-later();
+    function install-update() {
+        root.dialog = 10;
+        root.apply-update();
+    }
     in-out property <bool> check-updates: true;
     in-out property <bool> tray-icon: true;
     callback set-tray-icon(bool);
@@ -1121,6 +1152,12 @@ export component App inherits Window {
                 placeholder: @tr("Pesquisar em {}", root.settings-tabs[root.settings-tab]);
                 trailing-icon: @image-url("icons/search.svg");
                 text <=> Search.settings;
+            }
+            // A busca e as abas ficam fora do escuro do diálogo, mas mexeriam na página de trás dele.
+            if root.dialog != 0: Shield {
+                x: (parent.width - self.width) / 2;
+                width: 340px;
+                clicked => { root.dialog = 0; }
             }
         }
 
@@ -1261,7 +1298,7 @@ export component App inherits Window {
                                     MenuEntry {
                                         icon: @image-url("icons/download.svg");
                                         text: @tr("Atualizações");
-                                        note: root.update-state == 3 ? @tr("Nova") : "";
+                                        note: root.update-state == 3 ? @tr("Nova") : root.update-state == 4 ? Math.round(root.update-progress * 100) + "%" : "";
                                         clicked => {
                                             more-menu.close();
                                             root.dialog = 10;
@@ -1288,6 +1325,9 @@ export component App inherits Window {
                         }
                     }
                 }
+            }
+            if root.dialog != 0: Shield {
+                clicked => { root.dialog = 0; }
             }
         }
         Rectangle {
@@ -2738,6 +2778,7 @@ export component App inherits Window {
             // ---------- diálogos ----------
             if root.dialog != 0: Rectangle {
                 background: Theme.overlay;
+                FocusEdge { back => { dialog-keys.focus(); } }
                 // Esc fecha o diálogo, mesmo com o foco no campo de texto (a tecla sobe até aqui).
                 dialog-keys := FocusScope {
                     init => { self.focus(); }
@@ -2753,7 +2794,7 @@ export component App inherits Window {
                         }
                         return reject;
                     }
-                    TouchArea {
+                    Shield {
                         clicked => { root.dialog = 0; }
                     }
                     VerticalLayout {
@@ -2846,6 +2887,11 @@ export component App inherits Window {
                                 which <=> root.carousel-which;
                                 items: root.carousel-items;
                                 picked: root.carousel-picked;
+                                screens: root.carousel-screens;
+                                film: root.carousel-film;
+                                film-small: root.carousel-film-small;
+                                turns: root.carousel-turns;
+                                drawn: root.carousel-drawn;
                                 room: root.height;
                                 set-on(v) => { root.set-carousel-on(v); }
                                 set-time(i) => { root.set-carousel-time(i); }
@@ -3178,204 +3224,41 @@ export component App inherits Window {
                                 }
                             }
 
-                            // 10. Atualizações (menu "...")
-                            if root.dialog == 10: Dialog {
-                                property <bool> busy: root.update-state == 1 || root.update-state == 4 || root.update-state == 5;
-                                title: @tr("Atualizações");
-                                dialog-width: 540px;
-                                secondary-icon: @image-url("icons/refresh-cw.svg");
-                                secondary-text: self.busy ? "" : @tr("Procurar de novo");
-                                secondary => { root.check-update(); }
-                                primary-icon: root.update-state >= 3 ? @image-url("icons/download.svg") : @image-url("icons/check.svg");
-                                primary-text: root.update-state == 3 ? @tr("Atualizar agora") : root.update-state == 4 ? @tr("Baixando...") : root.update-state == 5 ? @tr("Instalando...") : @tr("OK");
-                                primary-enabled: !self.busy || root.update-state == 1;
-                                primary => {
-                                    if root.update-state == 3 {
-                                        root.apply-update();
-                                    } else if root.update-state != 4 && root.update-state != 5 {
-                                        root.dialog = 0;
-                                    }
+                            // 10. Atualizações (menu "...", o cartão e a primeira abertura de uma versão nova)
+                            if root.dialog == 10: UpdateScreen {
+                                state: root.update-state;
+                                stage: root.update-stage;
+                                done: root.update-done;
+                                version: root.update-version;
+                                current: root.version;
+                                previous: root.update-from;
+                                size: root.update-size;
+                                progress: root.update-progress;
+                                amount: root.update-amount;
+                                detail: root.update-detail;
+                                checked-at: root.update-checked;
+                                items: root.update-items;
+                                highlights: root.update-highlights;
+                                automatic <=> root.check-updates;
+                                room: root.height;
+                                install => { root.install-update(); }
+                                search => { root.check-update(); }
+                                later => {
+                                    root.dialog = 0;
+                                    root.update-later();
                                 }
-                                Rectangle {
-                                    height: status-row.preferred-height;
-                                    border-radius: 4px;
-                                    background: Theme.dialog-card;
-                                    status-row := HorizontalLayout {
-                                        padding: 16px;
-                                        spacing: 14px;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            Icon {
-                                                width: 22px;
-                                                height: 22px;
-                                                source: root.update-state == 2 ? @image-url("icons/circle-check.svg") : root.update-state == 6 ? @image-url("icons/triangle-alert.svg") : root.update-state >= 3 ? @image-url("icons/download.svg") : @image-url("icons/refresh-cw.svg");
-                                                colorize: root.update-state == 6 ? Theme.danger : root.update-state == 0 ? Theme.text : Theme.accent-text;
-                                            }
-                                        }
-                                        VerticalLayout {
-                                            alignment: center;
-                                            spacing: 2px;
-                                            Text {
-                                                width: 420px;
-                                                text: root.update-state == 1 ? @tr("Procurando versão nova...")
-                                                    : root.update-state == 2 ? @tr("O Kage está em dia")
-                                                    : root.update-state == 3 ? @tr("Versão {} disponível", root.update-version)
-                                                    : root.update-state == 4 ? @tr("Baixando a versão {} ({}%)", root.update-version, Math.round(root.update-progress * 100))
-                                                    : root.update-state == 5 ? @tr("Instalando a versão {}", root.update-version)
-                                                    : root.update-state == 6 ? @tr("Não deu para atualizar")
-                                                    : @tr("Versão {}", root.version);
-                                                color: Theme.text;
-                                                font-size: 15px;
-                                                font-weight: 600;
-                                                wrap: word-wrap;
-                                            }
-                                            if root.update-detail != "": Text {
-                                                width: 420px;
-                                                text: root.update-detail;
-                                                color: Theme.secondary;
-                                                font-size: 12px;
-                                                wrap: word-wrap;
-                                            }
-                                        }
-                                    }
-                                }
-                                // Barra do download, enchendo com os bytes que já chegaram.
-                                if root.update-state == 4 || root.update-state == 5: Rectangle {
-                                    height: 4px;
-                                    border-radius: 2px;
-                                    background: Theme.stroke;
-                                    Rectangle {
-                                        x: 0;
-                                        width: parent.width * (root.update-state == 5 ? 1 : root.update-progress);
-                                        height: parent.height;
-                                        border-radius: 2px;
-                                        background: Theme.accent-text;
-                                    }
-                                }
-                                if root.update-state >= 3 && root.update-state <= 5 && root.update-notes != "": VerticalLayout {
-                                    spacing: 8px;
-                                    Text {
-                                        text: @tr("O que muda na versão {}", root.update-version);
-                                        color: Theme.text;
-                                        font-size: 14px;
-                                        font-weight: 600;
-                                    }
-                                    Rectangle {
-                                        height: Math.min(update-notes-text.preferred-height + 24px, 220px);
-                                        border-radius: 4px;
-                                        background: Theme.dialog-card;
-                                        clip: true;
-                                        update-notes-scroll := Flickable {
-                                            content-height: update-notes-text.preferred-height + 24px;
-                                            update-notes-text := Text {
-                                                x: 14px;
-                                                y: 12px;
-                                                width: 464px;
-                                                text: root.update-notes;
-                                                color: Theme.secondary;
-                                                wrap: word-wrap;
-                                            }
-                                        }
-                                    }
-                                }
-                                Check {
-                                    text: @tr("Procurar versão nova ao abrir o Kage");
-                                    checked <=> root.check-updates;
-                                    toggled(v) => { root.set-check-updates(v); }
-                                }
-                                Text {
-                                    text: @tr("Ver todas as versões no GitHub");
-                                    color: Theme.link;
-                                    font-size: 12px;
-                                    accessible-role: button;
-                                    accessible-label: self.text;
-                                    accessible-action-default => { root.open-releases(); }
-                                    TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.open-releases(); }
-                                    }
-                                }
+                                news => { root.dialog = 11; }
+                                releases => { root.open-releases(); }
+                                set-automatic(v) => { root.set-check-updates(v); }
+                                close => { root.dialog = 0; }
                             }
 
-                            // 11. Novidades (menu "..." e primeira abertura de uma versão nova)
-                            if root.dialog == 11: Dialog {
-                                title: @tr("Novidades");
-                                dialog-width: 560px;
-                                primary-text: @tr("OK");
-                                primary => { root.dialog = 0; }
-                                Rectangle {
-                                    height: Math.min(notes-list.preferred-height, 420px);
-                                    clip: true;
-                                    notes-scroll := Flickable {
-                                        content-height: notes-list.preferred-height;
-                                        notes-list := VerticalLayout {
-                                            width: notes-scroll.width;
-                                            spacing: 12px;
-                                            for note in root.release-notes: Rectangle {
-                                                height: note-box.preferred-height;
-                                                border-radius: 4px;
-                                                background: Theme.dialog-card;
-                                                note-box := VerticalLayout {
-                                                    padding: 16px;
-                                                    spacing: 8px;
-                                                    HorizontalLayout {
-                                                        spacing: 10px;
-                                                        Text {
-                                                            text: @tr("Versão {}", note.version);
-                                                            color: Theme.text;
-                                                            font-size: 15px;
-                                                            font-weight: 600;
-                                                            vertical-alignment: center;
-                                                        }
-                                                        if note.version == root.version: VerticalLayout {
-                                                            alignment: center;
-                                                            Rectangle {
-                                                                height: 20px;
-                                                                width: installed-text.preferred-width + 14px;
-                                                                border-radius: 10px;
-                                                                background: Theme.accent-soft;
-                                                                installed-text := Text {
-                                                                    text: @tr("Instalada");
-                                                                    color: Theme.accent-text;
-                                                                    font-size: 11px;
-                                                                    font-weight: 600;
-                                                                }
-                                                            }
-                                                        }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                        Text {
-                                                            text: note.date;
-                                                            color: Theme.muted;
-                                                            font-size: 12px;
-                                                            vertical-alignment: center;
-                                                        }
-                                                    }
-                                                    if note.title != "": Text {
-                                                        text: note.title;
-                                                        color: Theme.accent-text;
-                                                        font-size: 13px;
-                                                        font-weight: 600;
-                                                    }
-                                                    for item in note.items: HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text {
-                                                            width: 8px;
-                                                            text: "•";
-                                                            color: Theme.secondary;
-                                                        }
-                                                        // Largura fixa: o texto quebrado precisa dela para medir a altura.
-                                                        Text {
-                                                            width: 456px;
-                                                            text: item;
-                                                            color: Theme.secondary;
-                                                            wrap: word-wrap;
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            // 11. Novidades (menu "..." e a tela da atualização)
+                            if root.dialog == 11: NewsDialog {
+                                notes: root.release-notes;
+                                current: root.version;
+                                room: root.height;
+                                close => { root.dialog = 0; }
                             }
 
                             // 8. Telas de uma skin
@@ -3399,30 +3282,27 @@ export component App inherits Window {
                         }
                     }
                 }
+                FocusEdge { back => { dialog-keys.focus(); } }
             }
 
             // Cartão de atualização. Espera qualquer diálogo fechar.
-            if root.update-card != 0 && root.dialog == 0: UpdateCard {
+            if root.update-card && root.dialog == 0: UpdateCard {
                 x: parent.width - self.width - 24px;
                 y: parent.height - self.height - 24px;
-                updated: root.update-card == 2;
-                state: root.update-state;
+                failed: root.update-state == 5;
                 version: root.update-version;
                 current: root.version;
-                step: root.update-step;
                 detail: root.update-detail;
-                progress: root.update-progress;
                 changes: root.update-changes;
-                install => { root.apply-update(); }
+                install => { root.install-update(); }
                 later => { root.update-later(); }
-                news => { root.dialog = 11; }
-                close => { root.update-card = 0; }
+                close => { root.update-card = false; }
             }
 
             // Aviso rápido depois de cada ação
             if root.toast != "": Rectangle {
                 // Com o cartão de atualização no canto, fica ao lado dele.
-                x: Math.max(24px, parent.width - self.width - (root.update-card != 0 && root.dialog == 0 ? 380px : 24px));
+                x: Math.max(24px, parent.width - self.width - (root.update-card && root.dialog == 0 ? 380px : 24px));
                 y: parent.height - self.height - 24px;
                 // Aviso comprido não passa da janela: corta com reticências.
                 width: Math.min(toast-row.preferred-width + 32px, parent.width - 48px);

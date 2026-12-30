@@ -1,0 +1,324 @@
+// A tela da atualização. A faixa de cima é o wallpaper em uso: apagado quando a instalação começa, ele vai sendo
+// revelado com o download e termina inteiro. Fechar a tela não para a instalação, e reabrir mostra onde ela está.
+
+import { Theme, Drawn } from "theme.slint";
+import { Icon, Check, Bullets, DialogFooter } from "controls.slint";
+
+// Um passo da instalação: o círculo, o nome e a linha até o próximo.
+component Step inherits HorizontalLayout {
+    in property <string> text;
+    in property <image> icon;
+    // 0 esperando, 1 em andamento, 2 feito, 3 parou aqui.
+    in property <int> state;
+    in property <bool> last;
+    spacing: 10px;
+    accessible-role: list-item;
+    accessible-label: root.text + ": " + (root.state == 2 ? @tr("feito") : root.state == 1 ? @tr("em andamento") : root.state == 3 ? @tr("não deu certo") : @tr("esperando"));
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 30px;
+            height: 30px;
+            border-radius: 15px;
+            border-width: root.state == 2 ? 0px : 1px;
+            border-color: root.state == 3 ? Theme.danger : root.state == 1 ? Theme.accent-text : Theme.control-stroke;
+            background: root.state == 2 ? Theme.accent : root.state == 1 ? Theme.accent-soft : transparent;
+            animate background, border-color { duration: 200ms; easing: ease-out; }
+            Icon {
+                width: 15px;
+                height: 15px;
+                source: root.state == 2 ? @image-url("icons/check.svg") : root.state == 3 ? @image-url("icons/x.svg") : root.icon;
+                colorize: root.state == 2 ? #ffffff : root.state == 3 ? Theme.danger : root.state == 1 ? Theme.accent-text : Theme.muted;
+            }
+        }
+    }
+    Text {
+        text: root.text;
+        color: root.state == 3 ? Theme.danger : root.state == 0 ? Theme.muted : Theme.text;
+        font-size: 13px;
+        // O mesmo peso em todos: mudando de um passo para o outro, os círculos andariam.
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+    if !root.last: VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        padding-right: 10px;
+        Rectangle {
+            height: 2px;
+            min-width: 12px;
+            border-radius: 1px;
+            background: Theme.stroke;
+            Rectangle {
+                x: 0;
+                width: root.state == 2 ? parent.width : 0px;
+                border-radius: 1px;
+                background: Theme.accent;
+                animate width { duration: 200ms; easing: ease-out; }
+            }
+        }
+    }
+}
+
+export component UpdateScreen inherits Rectangle {
+    // As propriedades são as da janela (veja app.slint): 0 ainda não procurou, 1 procurando, 2 em dia, 3 versão nova,
+    // 4 instalando, 5 não deu certo. E o passo: 0 baixar, 1 conferir, 2 testar, 3 reabrir, -1 a procura.
+    in property <int> state;
+    in property <int> stage;
+    // Acabou de atualizar: a mesma tela conta que deu certo.
+    in property <bool> done;
+    in property <string> version;
+    in property <string> current;
+    in property <string> previous;
+    in property <string> size;
+    in property <float> progress;
+    in property <string> amount;
+    in property <string> detail;
+    in property <string> checked-at;
+    in property <[string]> items;
+    in property <[string]> highlights;
+    in-out property <bool> automatic;
+    // Altura da janela.
+    in property <length> room;
+    callback install();
+    callback search();
+    callback later();
+    callback news();
+    callback releases();
+    callback set-automatic(bool);
+    callback close();
+    property <bool> busy: !root.done && root.state == 4;
+    property <bool> failed: !root.done && root.state == 5;
+    property <bool> found: !root.done && root.state == 3;
+    property <bool> stepping: root.busy || (root.failed && root.stage >= 0);
+    property <[string]> lines: root.done ? root.highlights : root.found || root.busy ? root.items : [];
+    // Quanto da imagem está aceso.
+    property <float> lit: root.failed ? 0 : root.busy && root.stage == 0 ? root.progress : 1;
+    animate lit { duration: 220ms; easing: ease-out; }
+    // O que sobra para a lista numa janela pequena: fora ela, a tela ocupa 420 px, e a janela, 90 com a barra de título e as abas.
+    property <length> list-room: Math.clamp(root.room - 540px, 96px, 200px);
+    width: 600px;
+    height: box.preferred-height;
+    border-radius: 8px;
+    background: Theme.dialog;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    clip: true;
+    // Engole o clique para ele não chegar ao fundo escuro, que fecha a tela.
+    TouchArea { }
+    box := VerticalLayout {
+        padding: 1px;
+        // Do mesmo tamanho de BANNER no main.rs.
+        band := Rectangle {
+            height: 230px;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: Drawn.banner-off;
+            }
+            Rectangle {
+                x: 0;
+                width: parent.width * root.lit;
+                clip: true;
+                Image {
+                    x: 0;
+                    width: band.width;
+                    height: band.height;
+                    source: Drawn.banner;
+                }
+            }
+            if root.lit > 0 && root.lit < 1: Rectangle {
+                x: parent.width * root.lit - 1px;
+                width: 2px;
+                background: @linear-gradient(180deg, Theme.accent-text, Theme.accent-text.with-alpha(0));
+            }
+            HorizontalLayout {
+                padding-left: 23px;
+                padding-right: 23px;
+                padding-bottom: 6px;
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: end;
+                    spacing: 2px;
+                    Text {
+                        text: root.done ? @tr("Kage {} instalado", root.current)
+                            : root.state == 2 ? @tr("Tudo em dia")
+                            : root.failed ? (root.stage < 0 ? @tr("Não deu para procurar") : @tr("Não deu para atualizar"))
+                            : root.busy && root.stage == 3 ? @tr("Pronto, reabrindo")
+                            : "Kage " + (root.state >= 3 ? root.version : root.current);
+                        color: Theme.text;
+                        font-size: 30px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.done ? @tr("Você estava na {}", root.previous)
+                            : root.state == 1 ? @tr("Procurando versão nova…")
+                            : root.state == 2 ? @tr("Kage {} · procurado às {}", root.current, root.checked-at)
+                            : root.found && root.size != "" ? @tr("Você está na {} · {}", root.current, root.size)
+                            : root.failed && root.stage < 3 ? @tr("O Kage continua na {}", root.current)
+                            : root.busy && root.stage == 1 ? @tr("Conferindo se os arquivos chegaram inteiros")
+                            : root.busy && root.stage == 2 ? @tr("Abrindo a versão nova para testar neste PC")
+                            : root.busy && root.stage == 3 ? @tr("O Kage fecha e já volta na versão nova")
+                            : root.busy || root.found ? @tr("Você está na {}", root.current)
+                            : "";
+                        color: Theme.secondary;
+                        font-size: 14px;
+                        overflow: elide;
+                    }
+                }
+                if root.busy && root.stage == 0: VerticalLayout {
+                    alignment: end;
+                    spacing: 2px;
+                    Text {
+                        text: Math.round(root.progress * 100) + "%";
+                        color: Theme.text;
+                        font-size: 42px;
+                        font-weight: 600;
+                        horizontal-alignment: right;
+                    }
+                    Text {
+                        text: root.amount;
+                        color: Theme.secondary;
+                        font-size: 14px;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
+        }
+        // Os passos entram no espaço que a linha de baixo deixa: a tela não muda de tamanho ao instalar.
+        Rectangle {
+            height: root.stepping ? 48px : 0px;
+            clip: true;
+            animate height { duration: 220ms; easing: ease-out; }
+            if root.stepping: HorizontalLayout {
+                x: 23px;
+                y: 18px;
+                width: parent.width - 46px;
+                height: 30px;
+                for step[i] in [
+                    { text: @tr("Baixar"), icon: @image-url("icons/download.svg") },
+                    { text: @tr("Conferir"), icon: @image-url("icons/shield-check.svg") },
+                    { text: @tr("Testar"), icon: @image-url("icons/play.svg") },
+                    { text: @tr("Reabrir"), icon: @image-url("icons/refresh-cw.svg") },
+                ]: Step {
+                    text: step.text;
+                    icon: step.icon;
+                    state: i < root.stage ? 2 : i > root.stage ? 0 : root.failed ? 3 : 1;
+                    last: i == 3;
+                    horizontal-stretch: i == 3 ? 0 : 1;
+                }
+            }
+        }
+        // Por que não deu certo, no lugar da lista. As duas abrem e fecham aos poucos, e a tela não dá um pulo.
+        Rectangle {
+            height: root.failed ? why.preferred-height + 38px : 0px;
+            clip: true;
+            animate height { duration: 220ms; easing: ease-out; }
+            why := Text {
+                x: 23px;
+                y: 18px;
+                width: parent.width - 46px;
+                text: root.detail;
+                color: Theme.text;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+        }
+        Rectangle {
+            property <length> list-height: Math.min(list.preferred-height, root.list-room);
+            height: root.lines.length == 0 ? 0px : self.list-height + (root.done ? 67px : 47px);
+            clip: true;
+            animate height { duration: 220ms; easing: ease-out; }
+            Text {
+                x: 23px;
+                y: 18px;
+                text: root.done ? @tr("O que mudou") : @tr("O que muda");
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+            }
+            Rectangle {
+                x: 23px;
+                y: 47px;
+                width: parent.width - 46px;
+                height: parent.list-height;
+                clip: true;
+                scroll := Flickable {
+                    content-width: self.width;
+                    content-height: list.preferred-height;
+                    list := Bullets {
+                        y: 0;
+                        width: parent.width;
+                        items: root.lines;
+                        text-width: 530px;
+                        tint: Theme.secondary;
+                    }
+                }
+                // Tem mais embaixo: o texto some aos poucos, em vez de ser cortado.
+                if scroll.content-y > scroll.height - scroll.content-height + 1px: Rectangle {
+                    y: parent.height - self.height;
+                    height: 28px;
+                    background: @linear-gradient(0deg, Theme.dialog, Theme.dialog.with-alpha(0));
+                }
+            }
+        }
+        Rectangle {
+            height: root.done || root.failed ? 0px : root.busy ? 20px : 68px;
+            clip: true;
+            animate height { duration: 220ms; easing: ease-out; }
+            if !root.done && !root.failed && !root.busy: HorizontalLayout {
+                x: 23px;
+                y: 18px;
+                width: parent.width - 46px;
+                height: 32px;
+                Check {
+                    text: @tr("Procurar versão nova ao abrir o Kage");
+                    checked <=> root.automatic;
+                    toggled(v) => { root.set-automatic(v); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: @tr("Ver todas as versões");
+                    color: Theme.link;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    accessible-role: button;
+                    accessible-label: self.text;
+                    accessible-action-default => { root.releases(); }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.releases(); }
+                    }
+                }
+            }
+        }
+        DialogFooter {
+            secondary-icon: root.done ? @image-url("icons/sparkles.svg") : root.state == 2 ? @image-url("icons/refresh-cw.svg") : root.found ? @image-url("icons/timer.svg") : root.busy ? @image-url("icons/chevron-down.svg") : @image-url("icons/x.svg");
+            secondary-text: root.done ? @tr("Ver novidades") : root.state == 2 ? @tr("Procurar de novo") : root.found ? @tr("Depois") : root.busy ? @tr("Esconder") : root.failed ? @tr("Fechar") : "";
+            secondary => {
+                if root.done {
+                    root.news();
+                } else if root.state == 2 {
+                    root.search();
+                } else if root.found {
+                    root.later();
+                } else {
+                    root.close();
+                }
+            }
+            primary-icon: root.found ? @image-url("icons/download.svg") : root.failed ? @image-url("icons/refresh-cw.svg") : @image-url("icons/check.svg");
+            primary-text: root.found ? @tr("Instalar agora") : root.failed ? @tr("Tentar de novo") : root.busy ? "" : @tr("OK");
+            primary => {
+                if root.found || (root.failed && root.stage >= 0) {
+                    root.install();
+                } else if root.failed {
+                    root.search();
+                } else {
+                    root.close();
+                }
+            }
+        }
+    }
+}

@@ -985,6 +985,43 @@ impl Config {
     }
 }
 
+/// Um passo da demonstração do carrossel: quem está na tela e quem já passou nesta volta.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ExampleTurn {
+    pub at: usize,
+    pub passed: Vec<bool>,
+}
+
+/// O carrossel com `count` wallpapers, pela regra de verdade: três voltas, que recomeçam sem repetir o último.
+pub fn carousel_example(count: usize, shuffle: bool) -> Vec<ExampleTurn> {
+    let pool: Vec<String> = (0..count).map(|i| i.to_string()).collect();
+    if pool.is_empty() {
+        return Vec::new();
+    }
+    let walk = |seed: u64| {
+        let (mut turns, mut seen, mut current) = (Vec::new(), Vec::new(), None::<String>);
+        for step in 0..count as u64 * 3 {
+            let mut draw = Draw::new(pool.clone(), shuffle, std::mem::take(&mut seen), seed.wrapping_add(step).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let next = draw.next(current.as_deref());
+            let at = pool.iter().position(|id| *id == next).unwrap_or(0);
+            seen = draw.seen;
+            let passed = (0..count).map(|i| i != at && if shuffle { seen.contains(&pool[i]) } else { i < at }).collect();
+            turns.push(ExampleTurn { at, passed });
+            current = Some(next);
+        }
+        turns
+    };
+    // Um sorteio pode sair quase em ordem: fica o primeiro que mostra a diferença logo na primeira volta.
+    let clear = |turns: &[ExampleTurn]| {
+        let steps = turns[..count].windows(2).filter(|w| w[1].at == w[0].at + 1).count();
+        turns[0].at != 0 && steps == 0 && turns[0].at != turns[turns.len() - 1].at
+    };
+    if !shuffle {
+        return walk(0);
+    }
+    (1..500).map(walk).find(|turns| clear(turns)).unwrap_or_else(|| walk(1))
+}
+
 /// Escolhe os próximos wallpapers numa troca, sem dar o mesmo duas vezes quando dá.
 struct Draw {
     pool: Vec<String>,
@@ -1208,6 +1245,26 @@ mod tests {
             }
         }
         assert!(cfg.carousel.seen.is_empty(), "não mexe na volta do carrossel");
+    }
+
+    #[test]
+    fn the_carousel_example_follows_the_real_rule() {
+        let order = |count, shuffle| carousel_example(count, shuffle).iter().map(|t| t.at).collect::<Vec<_>>();
+        assert_eq!(order(3, false), [0, 1, 2, 0, 1, 2, 0, 1, 2]);
+        assert_eq!(carousel_example(3, false)[2].passed, [true, true, false]);
+        for count in 1..=5 {
+            let turns = carousel_example(count, true);
+            assert_eq!(turns.len(), count * 3);
+            for (step, turn) in turns.iter().enumerate() {
+                // Em cada volta passam todos, sem repetir, e a volta nova começa do zero.
+                assert_eq!(turn.passed.iter().filter(|p| **p).count(), step % count, "{count}: {turns:?}");
+                assert!(!turn.passed[turn.at]);
+                assert!(count == 1 || turn.at != turns[(step + 1) % turns.len()].at || count == 2, "{count}: {turns:?}");
+            }
+        }
+        let five = order(5, true);
+        assert!(five[0] != 0 && five[..5].windows(2).all(|w| w[1] != w[0] + 1), "{five:?}");
+        assert!(carousel_example(0, true).is_empty());
     }
 
     #[test]

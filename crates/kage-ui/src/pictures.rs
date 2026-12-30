@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageReader, RgbaImage};
-use slint::{Image, Model, ModelNotify, ModelRc, ModelTracker, Rgb8Pixel, SharedPixelBuffer};
+use slint::{Image, Model, ModelNotify, ModelRc, ModelTracker, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 
 /// Onde a foto aparece.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -23,6 +23,8 @@ pub enum Frame {
     Skin,
     /// Card pequeno do diálogo Carrossel.
     Pick,
+    /// Um tamanho certo, em pontos: os exemplos do diálogo Carrossel.
+    Exact(u16, u16),
 }
 
 /// Fundo das prévias de skin (`Theme.preview`). A prévia sai já pintada sobre ele.
@@ -46,6 +48,7 @@ impl Frame {
             Self::Wallpaper => (card, picture),
             Self::Skin => (card - 24.0, picture - 44.0),
             Self::Pick => (125.0, 80.0),
+            Self::Exact(w, h) => (f32::from(w), f32::from(h)),
         }
     }
 
@@ -517,6 +520,41 @@ pub fn reduced(embedded: &[u8], points: f32, scale: f32) -> Image {
     Image::from_rgba8_premultiplied(SharedPixelBuffer::clone_from_slice(ready.as_raw(), ready.width(), ready.height()))
 }
 
+/// Canto do diálogo por dentro da borda dele, em pontos.
+const BANNER_CORNER: f32 = 7.0;
+
+/// A faixa da tela da atualização: a primeira foto que abrir, ou `art`, acesa e apagada (escura e sem cor). Embaixo
+/// as duas terminam na cor do diálogo (`ground`), e os cantos de cima já vêm redondos: o Slint não os recorta.
+pub fn banner(photos: impl IntoIterator<Item = PathBuf>, art: &[u8], (width, height): (f32, f32), ground: [u8; 3]) -> Option<(Image, Image)> {
+    let open = |path: PathBuf| ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok();
+    let picture = photos.into_iter().find_map(open).or_else(|| image::load_from_memory(art).ok())?;
+    let scale = SHELF.with_borrow(|s| s.look.scale);
+    let [w, h] = [width, height].map(|side| ((side * scale).round() as u32).max(1));
+    let picture = picture.resize_to_fill(w, h, FilterType::Triangle).into_rgb8();
+    let radius = BANNER_CORNER * scale;
+    let mut ready = [SharedPixelBuffer::<Rgba8Pixel>::new(w, h), SharedPixelBuffer::new(w, h)];
+    let [on, off] = ready.each_mut().map(SharedPixelBuffer::make_mut_slice);
+    for ((x, y, pixel), place) in picture.enumerate_pixels().zip(0..) {
+        // Entra devagar e chega devagar: um degradê reto deixaria uma linha visível no começo dele.
+        let down = ((y as f32 / h as f32 - 0.3) / 0.62).clamp(0.0, 1.0);
+        let faded = down * down * (3.0 - 2.0 * down);
+        let across = (radius - (x as f32 + 0.5)).max(x as f32 + 0.5 - (w as f32 - radius)).max(0.0);
+        let up = (radius - (y as f32 + 0.5)).max(0.0);
+        let alpha = (radius + 0.5 - across.hypot(up)).clamp(0.0, 1.0);
+        let [r, g, b] = pixel.0.map(f32::from);
+        let gray = (0.299 * r + 0.587 * g + 0.114 * b) * 0.4;
+        let paint = |color: [f32; 3]| {
+            let mut out = [0, 1, 2].map(|i| ((color[i] + (f32::from(ground[i]) - color[i]) * faded) * alpha).round() as u8).into_iter();
+            let mut next = || out.next().unwrap_or_default();
+            Rgba8Pixel::new(next(), next(), next(), (alpha * 255.0).round() as u8)
+        };
+        on[place] = paint([r, g, b]);
+        off[place] = paint([gray; 3]);
+    }
+    let [on, off] = ready.map(Image::from_rgba8_premultiplied);
+    Some((on, off))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,6 +617,32 @@ mod tests {
             let pixels = reduced(logo, 24.0, scale).to_rgba8_premultiplied().unwrap();
             assert!(pixels.as_slice().iter().all(|p| p.r.max(p.g).max(p.b) <= p.a), "escala {scale}");
         }
+    }
+
+    #[test]
+    fn the_banner_melts_into_the_dialog() {
+        let folder = std::env::temp_dir().join(format!("kage-faixa-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let photo = folder.join("foto.png");
+        image::RgbImage::from_pixel(160, 90, image::Rgb([200, 40, 40])).save(&photo).unwrap();
+        let art = include_bytes!("../../../assets/brand/kage-atualizacao.webp");
+        let ground = [0x26, 0x26, 0x28];
+        let (on, off) = banner([folder.join("nao-existe.jpg"), photo], art, (598.0, 230.0), ground).unwrap();
+        let read = |image: &Image| image.to_rgba8_premultiplied().unwrap();
+        let (on, off) = (read(&on), read(&off));
+        assert_eq!((on.width(), on.height()), (598, 230));
+        let at = |pixels: &SharedPixelBuffer<Rgba8Pixel>, x: usize, y: usize| pixels.as_slice()[y * 598 + x];
+        assert_eq!(at(&on, 300, 10), Rgba8Pixel::new(200, 40, 40, 255), "em cima, a foto como ela é");
+        let dim = at(&off, 300, 10);
+        assert!(dim.r == dim.g && dim.g == dim.b && dim.r < 60, "a apagada é escura e sem cor");
+        for pixels in [&on, &off] {
+            assert_eq!(at(pixels, 300, 229), Rgba8Pixel::new(ground[0], ground[1], ground[2], 255), "embaixo, a cor do diálogo");
+            assert_eq!([at(pixels, 0, 0).a, at(pixels, 597, 0).a, at(pixels, 0, 229).a], [0, 0, 255], "só os cantos de cima são redondos");
+            assert!(pixels.as_slice().iter().all(|p| p.r.max(p.g).max(p.b) <= p.a));
+        }
+        let (art_alone, _) = banner([], art, (598.0, 230.0), ground).unwrap();
+        assert_eq!(art_alone.size().width, 598, "sem wallpaper, a arte da marca");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

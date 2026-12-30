@@ -1,5 +1,5 @@
 // Carrossel: os wallpapers da tela trocam sozinhos.
-import { Theme, CarouselItem } from "theme.slint";
+import { Theme, CarouselItem, CarouselTurn } from "theme.slint";
 import { Icon, PageMark, SecondaryButton, DropDown, Segmented, ToggleSwitch, Dialog } from "controls.slint";
 
 component Row inherits Rectangle {
@@ -29,6 +29,128 @@ component Row inherits Rectangle {
             @children
         }
     }
+}
+
+// A fila do exemplo: a barrinha está embaixo de quem está na tela, e quem já passou nesta volta fica apagado.
+component Film inherits Rectangle {
+    in property <[CarouselItem]> items;
+    in property <CarouselTurn> turn;
+    in property <length> frame: 54px;
+    in property <length> gap: 8px;
+    property <length> step: root.frame + root.gap;
+    width: root.items.length * root.step - root.gap;
+    height: root.frame * 5 / 9 + 6px;
+    for item[i] in root.items: Rectangle {
+        x: i * root.step;
+        y: 0;
+        width: root.frame;
+        height: root.frame * 5 / 9;
+        background: Theme.example(i);
+        if item.has-thumb: Image { width: parent.width; height: parent.height; source: item.thumb; image-fit: fill; }
+        Rectangle {
+            background: root.turn.passed[i] ? #000000a8 : #00000000;
+            animate background { duration: 500ms; }
+        }
+        if i == root.turn.at: Rectangle { border-width: 2px; border-color: Theme.accent-text; }
+    }
+    Rectangle {
+        x: root.turn.at * root.step;
+        y: parent.height - self.height;
+        width: root.frame;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.accent-text;
+        animate x { duration: 420ms; easing: ease-in-out; }
+    }
+}
+
+// O monitor do exemplo. A foto nova entra por cima da que estava, como na tela de verdade: uma camada fica com os passos
+// pares e a outra com os ímpares, e só a de cima aparece ou some.
+component Screen inherits Rectangle {
+    in property <[CarouselItem]> items;
+    in property <[CarouselTurn]> turns;
+    in property <int> step;
+    property <bool> odd: Math.mod(root.step, 2) == 1;
+    property <int> below: root.turns[Math.mod(root.odd ? root.step - 1 : root.step, Math.max(1, root.turns.length))].at;
+    property <int> above: root.turns[Math.mod(root.odd ? root.step : Math.max(0, root.step - 1), Math.max(1, root.turns.length))].at;
+    width: 166px;
+    height: 105px;
+    Rectangle {
+        y: 0;
+        height: 96px;
+        border-radius: 5px;
+        background: Theme.example-frame;
+        clip: true;
+        Rectangle {
+            width: 160px;
+            height: 90px;
+            background: Theme.example(root.below);
+            if root.items[root.below].has-thumb: Image { width: 160px; height: 90px; source: root.items[root.below].thumb; image-fit: fill; }
+        }
+        Rectangle {
+            width: 160px;
+            height: 90px;
+            background: Theme.example(root.above);
+            opacity: root.odd ? 1 : 0;
+            animate opacity { duration: 700ms; easing: ease-in-out; }
+            if root.items[root.above].has-thumb: Image { width: 160px; height: 90px; source: root.items[root.above].thumb; image-fit: fill; }
+        }
+    }
+    Rectangle { y: 96px; width: 20px; height: 6px; background: Theme.example-frame; }
+    Rectangle { y: 102px; width: 52px; height: 3px; border-radius: 1.5px; background: Theme.example-frame; }
+}
+
+// Um dos dois modos, funcionando. Clicar escolhe. Baixo (janela pequena), fica só com a fila.
+component Example inherits Rectangle {
+    in property <string> name;
+    in property <string> note;
+    in property <image> icon;
+    in property <bool> chosen;
+    in property <bool> low;
+    in property <[CarouselItem]> screens;
+    in property <[CarouselItem]> film;
+    in property <[CarouselItem]> film-small;
+    in property <[CarouselTurn]> turns;
+    in property <int> step;
+    callback clicked();
+    property <CarouselTurn> turn: root.turns[Math.mod(root.step, Math.max(1, root.turns.length))];
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-description: root.note;
+    accessible-checked: root.chosen;
+    accessible-action-default => { root.clicked(); }
+    width: 330px;
+    height: root.low ? 48px : 183px;
+    border-radius: 6px;
+    background: touch.has-hover && !root.chosen ? Theme.card-hover : Theme.dialog-card;
+    border-width: root.chosen ? 2px : 1px;
+    border-color: root.chosen ? Theme.accent-text : Theme.stroke;
+    if root.low: HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 8px;
+        Text { horizontal-stretch: 1; text: root.name; color: Theme.text; font-size: 14px; font-weight: root.chosen ? 600 : 400; vertical-alignment: center; overflow: elide; }
+        VerticalLayout { alignment: center; Film { items: root.film-small; turn: root.turn; frame: 36px; gap: 4px; } }
+    }
+    if !root.low: Rectangle {
+        Screen { x: 14px; y: 14px; items: root.screens; turns: root.turns; step: root.step; }
+        VerticalLayout {
+            x: 194px;
+            y: 16px;
+            width: parent.width - self.x - 12px;
+            height: 104px;
+            alignment: start;
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout { alignment: center; Icon { source: root.icon; colorize: root.chosen ? Theme.accent-text : Theme.text; } }
+                Text { horizontal-stretch: 1; text: root.name; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+            }
+            Text { text: root.note; color: Theme.secondary; font-size: 12px; wrap: word-wrap; }
+        }
+        Film { x: (parent.width - self.width) / 2; y: 133px; items: root.film; turn: root.turn; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 component Pick inherits Rectangle {
@@ -100,6 +222,15 @@ export component CarouselDialog inherits Rectangle {
     in-out property <int> which;
     in property <[CarouselItem]> items;
     in property <int> picked;
+    // Os exemplos dos dois modos: as fotos do monitor e da fila, e os passos em sequência e sorteados.
+    in property <[CarouselItem]> screens;
+    in property <[CarouselItem]> film;
+    in property <[CarouselItem]> film-small;
+    in property <[CarouselTurn]> turns;
+    in property <[CarouselTurn]> drawn;
+    property <int> step;
+    // Sem altura para o monitor e a lista de escolhidos, o exemplo fica só com a fila.
+    property <bool> low: root.which == 1 && root.room < 800px;
     // Altura da janela.
     in property <length> room;
     callback set-on(bool);
@@ -119,6 +250,40 @@ export component CarouselDialog inherits Rectangle {
         secondary => { root.next(); }
         primary-text: @tr("Concluir");
         primary => { root.close(); }
+        Timer {
+            interval: 2s;
+            running: true;
+            triggered => { root.step += 1; }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Example {
+                name: @tr("Em sequência");
+                note: @tr("Um depois do outro, na ordem da biblioteca.");
+                icon: @image-url("icons/arrow-down-a-z.svg");
+                chosen: root.order == 0;
+                low: root.low;
+                screens: root.screens;
+                film: root.film;
+                film-small: root.film-small;
+                turns: root.turns;
+                step: root.step;
+                clicked => { root.order = 0; root.set-order(0); }
+            }
+            Example {
+                name: @tr("Aleatória");
+                note: @tr("Sorteado, sem repetir nenhum até todos passarem.");
+                icon: @image-url("icons/shuffle.svg");
+                chosen: root.order == 1;
+                low: root.low;
+                screens: root.screens;
+                film: root.film;
+                film-small: root.film-small;
+                turns: root.drawn;
+                step: root.step;
+                clicked => { root.order = 1; root.set-order(1); }
+            }
+        }
         VerticalLayout {
             spacing: 2px;
             Row {
@@ -137,17 +302,6 @@ export component CarouselDialog inherits Rectangle {
                     model: root.times;
                     current-index <=> root.time;
                     selected(i) => { root.set-time(i); }
-                }
-            }
-            Row {
-                icon: @image-url("icons/list-checks.svg");
-                text: @tr("Ordem");
-                Segmented {
-                    width: 260px;
-                    icons: [@image-url("icons/arrow-down-a-z.svg"), @image-url("icons/shuffle.svg")];
-                    options: [@tr("Em sequência"), @tr("Aleatória")];
-                    selected <=> root.order;
-                    changed(i) => { root.set-order(i); }
                 }
             }
         }
@@ -172,7 +326,7 @@ export component CarouselDialog inherits Rectangle {
             property <int> slots: (Math.ceil(self.height / 116px) + 1) * 5;
             property <length> rows: Math.ceil(root.items.length / 5) * 116px - 12px;
             // Mostra um pedaço da fileira seguinte, para dar a entender que rola; cabe na janela menor.
-            height: Math.min(self.rows, 336px, Math.max(168px, root.room - 440px));
+            height: Math.min(self.rows, 336px, Math.max(121px, root.room - (root.low ? 537px : 672px)));
             content-width: self.width;
             content-height: self.rows;
             for slot in self.slots: Pick {

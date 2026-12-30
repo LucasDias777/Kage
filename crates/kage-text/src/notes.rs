@@ -1,6 +1,7 @@
 //! As novidades de cada versão. O texto em português é o de `kage-ui/src/notes.rs`.
 
 pub const TEXTS: &[crate::Row] = &[
+    ("30 de dezembro de 2026", "December 30, 2026", "30 de diciembre de 2026"),
     ("29 de dezembro de 2026", "December 29, 2026", "29 de diciembre de 2026"),
     ("28 de dezembro de 2026", "December 28, 2026", "28 de diciembre de 2026"),
     ("24 de dezembro de 2026", "December 24, 2026", "24 de diciembre de 2026"),
@@ -8,6 +9,43 @@ pub const TEXTS: &[crate::Row] = &[
     ("25 de novembro de 2026", "November 25, 2026", "25 de noviembre de 2026"),
     ("22 de novembro de 2026", "November 22, 2026", "22 de noviembre de 2026"),
     ("14 de novembro de 2026", "November 14, 2026", "14 de noviembre de 2026"),
+    // 0.9.0
+    ("Atualização numa tela só dela", "Updates get their own screen", "La actualización tiene su propia pantalla"),
+    (
+        "Tela nova de atualização: o seu wallpaper aparece aos poucos enquanto a versão nova baixa, com cada passo à vista. Dá para fechar a tela no meio, que a instalação continua.",
+        "New update screen: your wallpaper appears little by little while the new version downloads, with every step in view. You can close the screen halfway and the installation goes on.",
+        "Pantalla nueva de actualización: tu wallpaper aparece poco a poco mientras se descarga la versión nueva, con cada paso a la vista. Puedes cerrar la pantalla a la mitad y la instalación continúa.",
+    ),
+    (
+        "Depois de atualizar, a mesma tela conta o que mudou.",
+        "After updating, the same screen tells you what changed.",
+        "Después de actualizar, la misma pantalla cuenta qué cambió.",
+    ),
+    (
+        "Carrossel com exemplos: a ordem em sequência e a aleatória aparecem funcionando lado a lado, com os seus wallpapers. Clicar em uma delas escolhe.",
+        "Slideshow with examples: in order and random play side by side, with your own wallpapers. Click one of them to choose it.",
+        "Carrusel con ejemplos: el orden normal y el aleatorio aparecen funcionando lado a lado, con tus wallpapers. Haz clic en uno para elegirlo.",
+    ),
+    (
+        "Novidades em duas colunas: escolha a versão à esquerda e leia o que mudou à direita.",
+        "What's new in two columns: pick the version on the left and read what changed on the right.",
+        "Novedades en dos columnas: elige la versión a la izquierda y lee qué cambió a la derecha.",
+    ),
+    (
+        "A notificação do Windows de versão nova ganhou uma imagem.",
+        "The Windows notification for a new version now has a picture.",
+        "La notificación de Windows de versión nueva ahora tiene una imagen.",
+    ),
+    (
+        "Com um diálogo aberto, a página de trás não rola mais com a rodinha do mouse.",
+        "With a dialog open, the page behind no longer scrolls with the mouse wheel.",
+        "Con un diálogo abierto, la página de atrás ya no se desplaza con la rueda del ratón.",
+    ),
+    (
+        "Se o arquivo da versão nova vier estragado, o Kage avisa e continua na de antes, sem a caixa de erro do Windows.",
+        "If the file of the new version arrives damaged, Kage tells you and stays on the previous one, without the Windows error box.",
+        "Si el archivo de la versión nueva llega dañado, Kage avisa y sigue en la anterior, sin la ventana de error de Windows.",
+    ),
     // 0.8.1
     ("Ícone novo, sem fundo", "New icon, no background", "Icono nuevo, sin fondo"),
     (

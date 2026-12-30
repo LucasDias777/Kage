@@ -16,6 +16,9 @@ pub const TIMES: [(u64, &str); 10] = [
     (24 * 3600, "1 dia"),
 ];
 
+/// Quantos wallpapers aparecem nos exemplos dos dois modos.
+pub const EXAMPLE: usize = 5;
+
 /// Posição na lista do tempo gravado; um valor escrito à mão no arquivo cai no mais próximo.
 pub fn time_index(secs: u64) -> usize {
     (0..TIMES.len()).min_by_key(|&i| TIMES[i].0.abs_diff(secs)).unwrap_or(0)

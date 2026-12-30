@@ -1,0 +1,131 @@
+// Novidades: as versões à esquerda e, à direita, o que mudou na escolhida.
+
+import { Theme, ReleaseNote } from "theme.slint";
+import { Dialog, NavList, Bullets } from "controls.slint";
+
+component VersionRow inherits Rectangle {
+    in property <ReleaseNote> note;
+    in property <bool> chosen;
+    in property <bool> installed;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: @tr("Versão {}", root.note.version);
+    accessible-description: root.note.date;
+    accessible-action-default => { root.clicked(); }
+    height: 54px;
+    border-radius: 4px;
+    // O fundo da escolhida é do NavList.
+    background: !root.chosen && touch.has-hover ? Theme.card-hover : transparent;
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        alignment: center;
+        spacing: 2px;
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: root.note.version;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            if root.installed: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 18px;
+                    width: tag.preferred-width + 14px;
+                    border-radius: 9px;
+                    background: Theme.accent-soft;
+                    tag := Text {
+                        text: @tr("Instalada");
+                        color: Theme.accent-text;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        Text {
+            text: root.note.date;
+            color: Theme.muted;
+            font-size: 12px;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component NewsDialog inherits Rectangle {
+    in property <[ReleaseNote]> notes;
+    in property <string> current;
+    // Altura da janela.
+    in property <length> room;
+    callback close();
+    property <int> chosen;
+    property <ReleaseNote> note: root.notes[root.chosen];
+    width: 780px;
+    height: box.preferred-height;
+    box := Dialog {
+        title: @tr("Novidades");
+        dialog-width: 780px;
+        primary-text: @tr("OK");
+        primary => { root.close(); }
+        HorizontalLayout {
+            height: Math.clamp(root.room - 290px, 300px, 420px);
+            spacing: 20px;
+            Flickable {
+                width: 204px;
+                content-width: self.width;
+                content-height: versions.preferred-height;
+                versions := NavList {
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    tier: 54px;
+                    selected: root.chosen;
+                    for note[i] in root.notes: VersionRow {
+                        note: note;
+                        chosen: i == root.chosen;
+                        installed: note.version == root.current;
+                        clicked => {
+                            root.chosen = i;
+                            changes.content-y = 0;
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                width: 1px;
+                background: Theme.stroke;
+            }
+            changes := Flickable {
+                horizontal-stretch: 1;
+                content-width: self.width;
+                content-height: page.preferred-height;
+                page := VerticalLayout {
+                    y: 0;
+                    width: parent.width;
+                    spacing: 14px;
+                    padding-top: 6px;
+                    Text {
+                        // Largura fixa: o texto quebrado precisa dela para medir a altura.
+                        width: 480px;
+                        text: root.note.title != "" ? root.note.title : @tr("Versão {}", root.note.version);
+                        color: Theme.text;
+                        font-size: 18px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                    }
+                    Bullets {
+                        items: root.note.items;
+                        text-width: 465px;
+                        tint: Theme.secondary;
+                        spacing: 10px;
+                    }
+                }
+            }
+        }
+    }
+}

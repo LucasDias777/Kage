@@ -874,12 +874,13 @@ export component ChevronButton inherits Rectangle {
 export component NavList inherits Rectangle {
     in property <int> selected;
     in property <bool> marked: true;
+    in property <length> tier: 40px;
     vertical-stretch: 0;
-    // Itens de 40 px com 2 px entre eles. Fica por baixo deles.
+    // Itens da mesma altura com 2 px entre eles. Fica por baixo deles.
     if root.marked: Rectangle {
-        y: root.selected * 42px;
+        y: root.selected * (root.tier + 2px);
         width: parent.width;
-        height: 40px;
+        height: root.tier;
         border-radius: 4px;
         background: Theme.selected;
         animate y { duration: Theme.slide; easing: ease-in-out; }
@@ -1123,6 +1124,101 @@ export component DashedBox inherits Rectangle {
     @children
 }
 
+// Com um diálogo aberto, nada atrás dele responde. Uma TouchArea comum recusa a rodinha, e a página de trás
+// rolava; a lista de dentro de um diálogo também a recusa quando chega ao fim.
+export component Shield inherits TouchArea {
+    scroll-event(_) => { accept }
+}
+
+// Antes e depois do que há num diálogo: o Tab que passaria daqui para um campo da página de trás volta para ele.
+export component FocusEdge inherits FocusScope {
+    callback back();
+    width: 1px;
+    height: 1px;
+    focus-on-click: false;
+    changed has-focus => { if self.has-focus { root.back(); } }
+}
+
+// Linhas com um ponto na frente. O texto quebrado precisa da largura para medir a altura.
+export component Bullets inherits VerticalLayout {
+    in property <[string]> items;
+    in property <length> text-width;
+    // Passou disto, corta com reticências.
+    in property <length> tallest: 1000px;
+    in property <color> tint: Theme.text;
+    spacing: 8px;
+    for item in root.items: HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            padding-top: 7px;
+            alignment: start;
+            Rectangle {
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: Theme.muted;
+            }
+        }
+        Text {
+            width: root.text-width;
+            height: Math.min(self.preferred-height, root.tallest);
+            text: item;
+            color: root.tint;
+            font-size: 13px;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+        Rectangle { }
+    }
+}
+
+// Rodapé dos diálogos: a linha e os botões à direita.
+export component DialogFooter inherits VerticalLayout {
+    in property <string> primary-text;
+    in property <bool> primary-enabled: true;
+    in property <string> secondary-text;
+    in property <image> primary-icon: @image-url("icons/check.svg");
+    in property <image> secondary-icon: @image-url("icons/x.svg");
+    callback primary();
+    callback secondary();
+    Rectangle {
+        height: 1px;
+        background: Theme.stroke;
+    }
+    Rectangle {
+        height: 78px;
+        // Os cantos do diálogo: o Slint não os recorta, e o rodapé apareceria quadrado por cima deles.
+        border-bottom-left-radius: 8px;
+        border-bottom-right-radius: 8px;
+        background: Theme.dialog-footer;
+        HorizontalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            alignment: end;
+            spacing: 8px;
+            if root.secondary-text != "": VerticalLayout {
+                alignment: center;
+                SecondaryButton {
+                    width: 200px;
+                    icon: root.secondary-icon;
+                    text: root.secondary-text;
+                    clicked => { root.secondary(); }
+                }
+            }
+            if root.primary-text != "": VerticalLayout {
+                alignment: center;
+                PrimaryButton {
+                    width: 200px;
+                    icon: root.primary-icon;
+                    text: root.primary-text;
+                    enabled: root.primary-enabled;
+                    clicked => { root.primary(); }
+                }
+            }
+        }
+    }
+}
+
 // Diálogo: título, conteúdo e o rodapé de largura total com os botões.
 export component Dialog inherits Rectangle {
     in property <string> title;
@@ -1176,38 +1272,14 @@ export component Dialog inherits Rectangle {
             }
             @children
         }
-        Rectangle {
-            height: 1px;
-            background: Theme.stroke;
-        }
-        Rectangle {
-            height: 78px;
-            background: Theme.dialog-footer;
-            HorizontalLayout {
-                padding-left: 24px;
-                padding-right: 24px;
-                alignment: end;
-                spacing: 8px;
-                if root.secondary-text != "": VerticalLayout {
-                    alignment: center;
-                    SecondaryButton {
-                        width: 200px;
-                        icon: root.secondary-icon;
-                        text: root.secondary-text;
-                        clicked => { root.secondary(); }
-                    }
-                }
-                if root.primary-text != "": VerticalLayout {
-                    alignment: center;
-                    PrimaryButton {
-                        width: 200px;
-                        icon: root.primary-icon;
-                        text: root.primary-text;
-                        enabled: root.primary-enabled;
-                        clicked => { root.primary(); }
-                    }
-                }
-            }
+        DialogFooter {
+            primary-text: root.primary-text;
+            primary-enabled: root.primary-enabled;
+            primary-icon: root.primary-icon;
+            secondary-text: root.secondary-text;
+            secondary-icon: root.secondary-icon;
+            primary => { root.primary(); }
+            secondary => { root.secondary(); }
         }
     }
 }
