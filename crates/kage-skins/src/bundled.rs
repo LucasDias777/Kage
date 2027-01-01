@@ -110,6 +110,12 @@ pub fn find(config: &str) -> Option<&'static Bundled> {
     SKINS.iter().find(|s| s.names[0].to_lowercase() == name)
 }
 
+/// Se a pasta é o pacote que o Kage instala, e não um de outra pessoa com o mesmo nome.
+pub fn is_suite(folder: &Path) -> bool {
+    folder.file_name().is_some_and(|n| n.eq_ignore_ascii_case(SUITE))
+        && (folder.join(LEDGER).is_file() || folder.join("Relógio").join("Relógio.ini").is_file())
+}
+
 /// O `.ini` do Relógio dentro da pasta de skins.
 pub fn clock_ini(skins_path: &Path) -> PathBuf {
     skins_path.join(CLOCK_CONFIG).join("Relógio.ini")

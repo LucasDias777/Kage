@@ -18,8 +18,9 @@ import { TaskbarPage } from "taskbar-page.slint";
 import { ColorDialog } from "color-dialog.slint";
 import { UseDialog, SkinScreensDialog, MonitorsDialog } from "screens.slint";
 import { PageBar } from "pages.slint";
+import { Tips, TipLayer, Balloon, Hint } from "tips.slint";
 
-export { Theme, WallpaperItem, MonitorItem, SkinCard, PageInfo, NavCount, SkinChoice, BackdropItem, AppRuleItem, BarNav, BarLookItem, BarWindowItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem, CarouselTurn }
+export { Theme, WallpaperItem, MonitorItem, SkinCard, PageInfo, NavCount, SkinChoice, BackdropItem, AppRuleItem, BarNav, BarLookItem, BarWindowItem, ReleaseNote, WindowSpot, Pointer, Search, Drawn, AddItem, PackSkin, CarouselItem, CarouselTurn, Tips }
 
 // Um número do motor, com o ícone do que ele mede.
 component EngineNumber inherits HorizontalLayout {
@@ -219,6 +220,7 @@ component MenuToggle inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+    Hint { words: root.closed ? @tr("Abrir o menu") : @tr("Recolher o menu"); over: touch.has-hover; }
 }
 
 component WallpaperCard inherits Rectangle {
@@ -2286,21 +2288,11 @@ export component App inherits Window {
                 clicked => { root.toggle-menu(); }
             }
             // Fechada, o nome do item aparece ao lado do ícone.
-            if !root.settings-open && root.menu-closed && root.menu-tip != "": Rectangle {
+            if !root.settings-open && root.menu-closed && root.menu-tip != "": Balloon {
                 x: root.menu-shown + 8px;
-                y: root.menu-tip-y - body.absolute-position.y + 5px;
-                width: tip-words.preferred-width + 20px;
-                height: 30px;
-                border-radius: 4px;
-                background: Theme.flyout;
-                border-width: 1px;
-                border-color: Theme.stroke;
-                tip-words := Text {
-                    accessible-role: none;
-                    text: root.menu-tip;
-                    color: Theme.text;
-                    font-size: 12px;
-                }
+                y: root.menu-tip-y - body.absolute-position.y + (40px - self.height) / 2;
+                words: root.menu-tip;
+                tail: 2;
             }
 
             // ---------- Configurações ----------
@@ -3333,6 +3325,8 @@ export component App inherits Window {
             }
         }
     }
+
+    TipLayer { }
 
     // Bordas de redimensionar (a janela sem moldura não tem as do Windows). Ficam por cima de
     // tudo, com 6 px, e somem com a janela maximizada.

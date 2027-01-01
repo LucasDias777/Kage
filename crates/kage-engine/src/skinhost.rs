@@ -351,9 +351,13 @@ fn register_class() -> Result<()> {
     result
 }
 
-/// Pasta das skins: a do Rainmeter.ini quando a skin está nela; senão, três níveis acima do .ini
+/// Pasta das skins: a do Kage ou a do Rainmeter.ini, a que tiver a skin; senão, três níveis acima do .ini
 /// (Skins\Pacote\Config\arquivo.ini).
 pub fn skins_root_for(ini: &Path) -> PathBuf {
+    let own = kage_core::skins_dir();
+    if ini.starts_with(&own) {
+        return own;
+    }
     kage_skins::rainmeter::default_ini()
         .and_then(|p| kage_skins::rainmeter::read(&p).ok())
         .map(|setup| setup.skins_path)

@@ -6,6 +6,7 @@ import {
     SettingsCard, ChevronButton, EmptyState,
 } from "controls.slint";
 import { Checkers } from "color-dialog.slint";
+import { Hint } from "tips.slint";
 
 // A cor escolhida, com a transparência à vista.
 component Swatch inherits Rectangle {
@@ -40,6 +41,7 @@ component Swatch inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+    Hint { words: root.tip; over: touch.has-hover; }
 }
 
 component MockWindow inherits Rectangle {

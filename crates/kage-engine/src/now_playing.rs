@@ -102,7 +102,7 @@ fn save_cover(picture: &IRandomAccessStreamReference, name: &str) -> Option<Path
     let read = reader.LoadAsync(size).ok()?.join().ok()?;
     let mut bytes = vec![0u8; read as usize];
     reader.ReadBytes(&mut bytes).ok()?;
-    let folder = std::env::temp_dir().join("Kage");
+    let folder = kage_core::work_dir();
     std::fs::create_dir_all(&folder).ok()?;
     let file = folder.join(format!("capa-{name}"));
     for old in std::fs::read_dir(&folder).ok()?.flatten().map(|e| e.path()) {

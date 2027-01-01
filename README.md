@@ -18,7 +18,7 @@
 <p>
   <img alt="Windows 10 e 11" src="https://img.shields.io/badge/Windows-10_|_11-0078D4?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTEgMWgxMC40djEwLjRIMXpNMTIuNiAxSDIzdjEwLjRIMTIuNnpNMSAxMi42aDEwLjRWMjNIMXpNMTIuNiAxMi42SDIzVjIzSDEyLjZ6Ii8%2BPC9zdmc%2B" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-CE422B?style=for-the-badge&logo=rust&logoColor=white" />
-  <img alt="Versão 0.9.0" src="https://img.shields.io/badge/Vers%C3%A3o-0.9.0-00c46a?style=for-the-badge&logo=data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAYFBMVEUcGBQGCQoODAunop3p4ttfXVugNw8pKCZiJA1jY2PCvbhdKhXGwr3%2FHwD%2F%2F%2F%2BHg3%2BqqqrBPw%2BCf3u9QRM7QEH%2BUBAAAAD9%2BfIGCAj5ThAQEhPQRBDX0ssAAwUwFwyKLgzo%2BzdqAAAAIHRSTlMioFz%2B%2Fv7%2B%2Fv4K%2Fgz%2BAwT%2FA%2F3%2F%2F%2F%2F%2BAP75%2Fv7%2B%2FtL%2F%2Frr4K7cAAAEXSURBVHjazZTbkoMgEAUHECHZZO%2BJBxT9%2F7%2FMACYiuO87L1rVzbGAGel%2BVBRrfW3gO0kBGA9BBwLDAKNV100ashJOcamPdEilQyk8l07Dq9RLOEXo9fd52JUKn0kgCWy5RZ1zAgnoy3BUKsS98np1ADulDfwMSIJu6KS0B2zv3DiD6oALL4WxPzcud%2BtZ6KpgzMuYqGNhBPlpoyn4SVNCIXzkz260EjTsuIOVoNDXdC%2F8zg3dCZ1fbi3%2FJ0I86j%2BFuC27XlYr5E0v3NowE18Dn5Or6djPzLlhvOEr3ISVLtwtQuaelJLEKiTqvmyi5eAkIdOeaRDy7V6O3lXYHF%2FRIsFzB2ZK1%2F0wrk8eOo8g21mmcuKP%2FgQPqxlPpO61ZSYAAAAASUVORK5CYII%3D" />
+  <img alt="Versão 1.0.0" src="https://img.shields.io/badge/Vers%C3%A3o-1.0.0-00c46a?style=for-the-badge&logo=data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAYFBMVEUcGBQGCQoODAunop3p4ttfXVugNw8pKCZiJA1jY2PCvbhdKhXGwr3%2FHwD%2F%2F%2F%2BHg3%2BqqqrBPw%2BCf3u9QRM7QEH%2BUBAAAAD9%2BfIGCAj5ThAQEhPQRBDX0ssAAwUwFwyKLgzo%2BzdqAAAAIHRSTlMioFz%2B%2Fv7%2B%2Fv4K%2Fgz%2BAwT%2FA%2F3%2F%2F%2F%2F%2BAP75%2Fv7%2B%2FtL%2F%2Frr4K7cAAAEXSURBVHjazZTbkoMgEAUHECHZZO%2BJBxT9%2F7%2FMACYiuO87L1rVzbGAGel%2BVBRrfW3gO0kBGA9BBwLDAKNV100ashJOcamPdEilQyk8l07Dq9RLOEXo9fd52JUKn0kgCWy5RZ1zAgnoy3BUKsS98np1ADulDfwMSIJu6KS0B2zv3DiD6oALL4WxPzcud%2BtZ6KpgzMuYqGNhBPlpoyn4SVNCIXzkz260EjTsuIOVoNDXdC%2F8zg3dCZ1fbi3%2FJ0I86j%2BFuC27XlYr5E0v3NowE18Dn5Or6djPzLlhvOEr3ISVLtwtQuaelJLEKiTqvmyi5eAkIdOeaRDy7V6O3lXYHF%2FRIsFzB2ZK1%2F0wrk8eOo8g21mmcuKP%2FgQPqxlPpO61ZSYAAAAASUVORK5CYII%3D" />
   <img alt="Feito com Slint" src="https://img.shields.io/badge/Feito_com-Slint-2379F4?style=for-the-badge&logo=slint&logoColor=white" />
 </p>
 
@@ -198,7 +198,7 @@ O Kage procura versão nova ao abrir e a cada 12 horas, avisa e, em **Instalar a
 1. Em **Configurações** › **Geral**, desligue **Iniciar com o Windows**. Se ligou **Imagem da Área de Trabalho**, desligue também, para o papel de parede de antes voltar.
 2. Na biblioteca, use **Remover** nos arquivos que quiser guardar: eles voltam para a pasta de origem.
 3. Clique com o botão direito no ícone da bandeja e em **Sair**.
-4. Apague a pasta do Kage e a `%APPDATA%\Kage`, onde ficam a biblioteca e as configurações.
+4. Apague a pasta do Kage e a `%APPDATA%\Kage`, onde ficam a biblioteca, as skins e as configurações.
 5. Se o Kage já mostrou uma notificação, ela deixou dois registros. No PowerShell: `reg delete HKCU\Software\Classes\kage /f` e `reg delete HKCU\Software\Classes\AppUserModelId\LucasDias777.Kage /f`.
 
 ## Para quem programa

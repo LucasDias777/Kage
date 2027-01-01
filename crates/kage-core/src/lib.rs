@@ -149,6 +149,16 @@ pub fn thumbnails_dir() -> PathBuf {
     data_dir().join("thumbnails")
 }
 
+/// As skins do Kage e os pacotes postos por ele: `%APPDATA%\Kage\Skins`.
+pub fn skins_dir() -> PathBuf {
+    data_dir().join("Skins")
+}
+
+/// Arquivos de passagem (a capa da música, um pacote de skins aberto): `%APPDATA%\Kage\temporarios`.
+pub fn work_dir() -> PathBuf {
+    data_dir().join("temporarios")
+}
+
 pub fn engine_log_path() -> PathBuf {
     data_dir().join("engine.log")
 }

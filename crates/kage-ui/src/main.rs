@@ -18,6 +18,7 @@ mod pictures;
 mod place;
 mod search;
 mod single;
+mod skinhome;
 mod skinlist;
 mod skinpack;
 mod startup;
@@ -57,7 +58,10 @@ struct State {
     monitors: Vec<monitors::Monitor>,
     /// Último monitor escolhido.
     selected: usize,
+    /// As skins do Kage.
     skins_path: PathBuf,
+    /// As do Rainmeter, quando ele existe no PC.
+    rainmeter_path: Option<PathBuf>,
     groups: Vec<SkinGroup>,
     skin_filter: Filter,
     skin_search: String,
@@ -92,6 +96,13 @@ struct State {
     bar_monitor: Option<String>,
     /// De quem é a cor aberta no seletor: -1 a situação, 0 em diante a regra, ou [`NOT_PICKING`].
     bar_picking: i32,
+}
+
+impl State {
+    /// A pasta de skins onde este `.ini` está: a do Kage ou a do Rainmeter.
+    fn skins_root(&self, ini: &Path) -> &Path {
+        self.rainmeter_path.as_deref().filter(|folder| ini.starts_with(folder)).unwrap_or(&self.skins_path)
+    }
 }
 
 /// O que está aberto no modal "Adicionar".
@@ -375,10 +386,6 @@ fn config_mtime() -> Option<SystemTime> {
     std::fs::metadata(kage_core::config_path()).and_then(|m| m.modified()).ok()
 }
 
-fn default_skins_path() -> PathBuf {
-    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Documents").join("Rainmeter").join("Skins")
-}
-
 /// Lê o config.json. Se ele existir e não abrir, é posto de lado (`config.ilegivel-<data>.json`)
 /// antes de a janela começar do zero: gravar por cima apagaria a configuração do usuário.
 fn load_config_or_set_aside() -> Config {
@@ -419,9 +426,14 @@ fn load_state() -> State {
     }
     kage_core::set_language(config.general.language);
     let setup = kage_skins::rainmeter::default_ini().and_then(|p| kage_skins::rainmeter::read(&p).ok());
-    let skins_path = setup.as_ref().map(|s| s.skins_path.clone()).unwrap_or_else(default_skins_path);
+    let skins_path = kage_core::skins_dir();
+    let rainmeter_path = setup.as_ref().map(|s| s.skins_path.clone());
+    let old_path = rainmeter_path.clone().unwrap_or_else(skinhome::rainmeter_default);
+    if skinhome::move_in(&mut config, &old_path, &skins_path, rainmeter_path.is_none()) {
+        let _ = config.save();
+    }
     let monitors = monitors::enumerate();
-    // Até a 0.1.3 o config guardava o monitor pelo nome do Windows (\\.\DISPLAY1), que muda numa
+    // Até a 0.3.1 o config guardava o monitor pelo nome do Windows (\\.\DISPLAY1), que muda numa
     // troca de driver de vídeo: passa para o modelo da tela.
     if config.adopt_monitor_ids(&monitors::id_pairs(&monitors)) {
         let _ = config.save();
@@ -460,13 +472,14 @@ fn load_state() -> State {
         let _ = config.save();
     }
     let selected = monitors.iter().position(|m| m.primary).unwrap_or(0);
-    let groups = skinlist::groups(kage_skins::rainmeter::installed(&skins_path));
+    let groups = skinlist::groups(skinhome::installed(&skins_path, rainmeter_path.as_deref()));
     State {
         known: config.clone(),
         config,
         monitors,
         selected,
         skins_path,
+        rainmeter_path,
         groups,
         skin_filter: Filter::All,
         skin_search: String::new(),
@@ -1339,7 +1352,7 @@ fn refresh_open_skin(ui: &App, s: &State) {
 
 /// As opções que a própria skin oferece (a cidade, a data), com o que o usuário já escolheu.
 fn skin_options(s: &State, entry: &SkinEntry) -> Vec<SkinChoice> {
-    let Ok(skin) = kage_skins::Skin::load_with(&entry.ini, &s.skins_path, kage_core::language().code(), &entry.vars) else {
+    let Ok(skin) = kage_skins::Skin::load_with(&entry.ini, s.skins_root(&entry.ini), kage_core::language().code(), &entry.vars) else {
         return Vec::new();
     };
     let options = skin.options().into_iter().map(|o| {
@@ -1566,6 +1579,8 @@ fn note_press(ui: &App, scale: f32, event: &slint::winit_030::winit::event::Wind
     match event {
         WindowEvent::CursorMoved { position, .. } => at(position.x, position.y),
         WindowEvent::MouseInput { state: ElementState::Pressed, .. } => pointer.set_presses(pointer.get_presses() + 1),
+        // Rolou: o botão da dica saiu de baixo do mouse.
+        WindowEvent::MouseWheel { .. } => ui.global::<Tips>().invoke_hush(),
         WindowEvent::Touch(touch) if touch.phase == TouchPhase::Started => {
             at(touch.location.x, touch.location.y);
             pointer.set_presses(pointer.get_presses() + 1);
@@ -2225,7 +2240,7 @@ fn files_done(ui: &App, state: &Shared, timer: &Timer) {
                     Ok(configs) => {
                         {
                             let mut s = state.borrow_mut();
-                            s.groups = skinlist::groups(kage_skins::rainmeter::installed(&s.skins_path));
+                            s.groups = skinlist::groups(skinhome::installed(&s.skins_path, s.rainmeter_path.as_deref()));
                             let keys: Vec<String> = configs.iter().map(|c| skin_key(c)).collect();
                             for key in &keys {
                                 s.config.set_hidden(key, false);
@@ -3199,7 +3214,7 @@ fn wire(ui: &App, state: &Shared, timer: &Rc<Timer>) {
             let Some(index) = current_instance(&s) else { return };
             let entry = s.config.skins.items[index].clone();
             let Ok(skin) =
-                kage_skins::Skin::load_with(&entry.ini, &s.skins_path, kage_core::language().code(), &entry.vars)
+                kage_skins::Skin::load_with(&entry.ini, s.skins_root(&entry.ini), kage_core::language().code(), &entry.vars)
             else {
                 return;
             };

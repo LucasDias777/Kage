@@ -71,7 +71,7 @@ impl Drop for Pack {
 
 /// Abre o pacote. Demora com arquivos grandes: chamar fora da thread da janela.
 pub fn open(path: &Path, skins_path: &Path) -> Result<Pack, String> {
-    open_in(path, skins_path, &std::env::temp_dir().join("Kage").join("pacotes"))
+    open_in(path, skins_path, &kage_core::work_dir().join("pacotes"))
 }
 
 fn open_in(path: &Path, skins_path: &Path, work: &Path) -> Result<Pack, String> {

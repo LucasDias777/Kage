@@ -11,6 +11,17 @@ pub struct Note {
 
 pub const NOTES: &[Note] = &[
     Note {
+        version: "1.0.0",
+        date: "31 de dezembro de 2026",
+        title: "Tudo na pasta do Kage",
+        items: &[
+            "As skins agora ficam na pasta do próprio Kage, junto com os wallpapers. As que você já tinha vão para lá sozinhas, com as suas mudanças e no mesmo lugar da tela.",
+            "Se você usa o Rainmeter, as skins dele continuam na pasta dele e seguem aparecendo na lista do Kage.",
+            "Dicas nos botões: pare o mouse em cima de um ícone para ver o que ele faz.",
+            "Kage e Kage RGB com o mesmo número: os dois chegam juntos à versão 1.0.0 e, daqui para frente, andam iguais.",
+        ],
+    },
+    Note {
         version: "0.9.0",
         date: "30 de dezembro de 2026",
         title: "Atualização numa tela só dela",

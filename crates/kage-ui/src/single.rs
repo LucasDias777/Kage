@@ -90,7 +90,7 @@ pub fn wait_for_previous() -> Option<u32> {
 }
 
 /// O processo da janela aberta, se ela for de uma versão que já foi trocada: começou antes de o
-/// `kage.exe` de agora ser gravado e o arquivo antigo continua em uso. As versões até a 0.1.6
+/// `kage.exe` de agora ser gravado e o arquivo antigo continua em uso. As versões até a 0.6.0
 /// abrem a nova sem avisar que estão saindo.
 fn outdated_window() -> Option<u32> {
     let pid = process_of(existing_window()?);

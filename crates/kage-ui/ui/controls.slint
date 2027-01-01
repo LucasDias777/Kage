@@ -2,6 +2,7 @@
 // só leitura e não tem o destaque do Kage. Ícones: Lucide (ui/icons).
 
 import { Theme, Drawn, Pointer, Search } from "theme.slint";
+import { Hint } from "tips.slint";
 
 // Ícone SVG pintado com a cor do tema; o SVG é redesenhado no tamanho exato, sem borrar.
 export component Icon inherits Image {
@@ -63,6 +64,7 @@ export component IconButton inherits Rectangle {
     touch := TouchArea {
         clicked => { root.clicked(); }
     }
+    Hint { words: root.tip; over: touch.has-hover; }
 }
 
 // Minimizar, maximizar e fechar da barra de título própria. Os desenhos são os da fonte
@@ -88,6 +90,7 @@ export component CaptionButton inherits Rectangle {
     touch := TouchArea {
         clicked => { root.clicked(); }
     }
+    Hint { words: root.tip; over: touch.has-hover; }
 }
 
 // Linha de abas: a barrinha pega o ícone e a palavra da aba selecionada e desliza até a próxima.
@@ -868,6 +871,7 @@ export component ChevronButton inherits Rectangle {
     touch := TouchArea {
         clicked => { root.clicked(); }
     }
+    Hint { words: root.tip; over: touch.has-hover; }
 }
 
 // Menu lateral: o fundo e a barrinha do item selecionado deslizam juntos até o próximo.
@@ -981,6 +985,7 @@ export component CardButton inherits Rectangle {
     touch := TouchArea {
         clicked => { root.clicked(); }
     }
+    Hint { words: root.tip; over: touch.has-hover; }
 }
 
 export component Badge inherits Rectangle {

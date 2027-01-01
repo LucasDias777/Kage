@@ -67,7 +67,7 @@ pub struct Wallpaper {
     pub id: String,
     pub title: String,
     pub path: PathBuf,
-    /// O arquivo diz `image` para uma página: até a 0.1.9 o Kage não conhece `web`, e recusaria o arquivo
+    /// O arquivo diz `image` para uma página: até a 0.7.0 o Kage não conhece `web`, e recusaria o arquivo
     /// inteiro. Ao ler, quem decide é a extensão.
     #[serde(serialize_with = "kind_for_older_versions")]
     pub kind: MediaKind,
@@ -169,7 +169,7 @@ impl Default for Performance {
 #[serde(default)]
 pub struct ScreenAssignment {
     /// Identificação do monitor ([`crate::monitor_ids`]): o modelo da tela, como `DELA222`. Até a
-    /// versão 0.1.3 era o nome do Windows (`\\.\DISPLAY1`), que muda numa troca de driver de vídeo;
+    /// versão 0.3.1 era o nome do Windows (`\\.\DISPLAY1`), que muda numa troca de driver de vídeo;
     /// [`Config::adopt_monitor_ids`] converte.
     pub device: String,
     pub wallpaper: Option<String>,
@@ -1552,7 +1552,7 @@ mod tests {
         let mut cfg = Config::default();
         let a = cfg.add_file(Path::new(r"C:\a.mp4")).unwrap().id.clone();
         let b = cfg.add_file(Path::new(r"C:\b.mp4")).unwrap().id.clone();
-        // Como a 0.1.3 deixou o config depois da troca de driver: nomes velhos e novos.
+        // Como a 0.3.1 deixou o config depois da troca de driver: nomes velhos e novos.
         cfg.assign(r"\\.\DISPLAY1", Some(&a));
         cfg.assign(r"\\.\DISPLAY6", Some(&a));
         cfg.assign(r"\\.\DISPLAY7", Some(&b));

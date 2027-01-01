@@ -1,6 +1,7 @@
 //! As novidades de cada versão. O texto em português é o de `kage-ui/src/notes.rs`.
 
 pub const TEXTS: &[crate::Row] = &[
+    ("31 de dezembro de 2026", "December 31, 2026", "31 de diciembre de 2026"),
     ("30 de dezembro de 2026", "December 30, 2026", "30 de diciembre de 2026"),
     ("29 de dezembro de 2026", "December 29, 2026", "29 de diciembre de 2026"),
     ("28 de dezembro de 2026", "December 28, 2026", "28 de diciembre de 2026"),
@@ -9,6 +10,28 @@ pub const TEXTS: &[crate::Row] = &[
     ("25 de novembro de 2026", "November 25, 2026", "25 de noviembre de 2026"),
     ("22 de novembro de 2026", "November 22, 2026", "22 de noviembre de 2026"),
     ("14 de novembro de 2026", "November 14, 2026", "14 de noviembre de 2026"),
+    // 1.0.0
+    ("Tudo na pasta do Kage", "Everything in Kage's own folder", "Todo en la carpeta de Kage"),
+    (
+        "As skins agora ficam na pasta do próprio Kage, junto com os wallpapers. As que você já tinha vão para lá sozinhas, com as suas mudanças e no mesmo lugar da tela.",
+        "Skins now live in Kage's own folder, next to the wallpapers. The ones you already had move there by themselves, with your changes and in the same place on the screen.",
+        "Las skins ahora están en la carpeta del propio Kage, junto a los wallpapers. Las que ya tenías pasan allí solas, con tus cambios y en el mismo lugar de la pantalla.",
+    ),
+    (
+        "Se você usa o Rainmeter, as skins dele continuam na pasta dele e seguem aparecendo na lista do Kage.",
+        "If you use Rainmeter, its skins stay in its folder and keep showing up in Kage's list.",
+        "Si usas Rainmeter, sus skins siguen en su carpeta y continúan apareciendo en la lista de Kage.",
+    ),
+    (
+        "Dicas nos botões: pare o mouse em cima de um ícone para ver o que ele faz.",
+        "Button tips: rest the mouse on an icon to see what it does.",
+        "Ayudas en los botones: deja el ratón sobre un icono para ver qué hace.",
+    ),
+    (
+        "Kage e Kage RGB com o mesmo número: os dois chegam juntos à versão 1.0.0 e, daqui para frente, andam iguais.",
+        "Kage and Kage RGB share the same number: both reach version 1.0.0 together and, from now on, move in step.",
+        "Kage y Kage RGB con el mismo número: los dos llegan juntos a la versión 1.0.0 y, desde ahora, avanzan a la par.",
+    ),
     // 0.9.0
     ("Atualização numa tela só dela", "Updates get their own screen", "La actualización tiene su propia pantalla"),
     (
